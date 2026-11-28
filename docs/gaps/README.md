@@ -25,6 +25,7 @@ the remaining future work is enumerated below.
 | [0016](0016-package-data-and-py-typed.md) | Manifests/catalog not packaged; no `py.typed` | [0006](../plans/0006-design-review-2026-11.md) |
 | [0017](0017-dependency-pins-and-wheel-contract.md) | Dependency pins and wheel version contract | [0006](../plans/0006-design-review-2026-11.md) |
 | [0018](0018-simulated-context-fill-model.md) | `SimulatedContext` fills at close without tick rounding, fees or slippage | [0006](../plans/0006-design-review-2026-11.md) |
+| [0019](0019-portfolio-aware-sip-swing-and-small-cap-options-templates.md) | Missing catalog strategy manifests for portfolio-aware ₹1L lump-sum, ₹10k defined-risk options, and ₹10k/mo SIP+swing rotation | [0007](../plans/0007-lump-sum-options-defined-risk-and-sip-swing-strategy-packs.md) |
 
 ## Closed Gaps
 

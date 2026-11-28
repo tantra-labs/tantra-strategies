@@ -13,10 +13,11 @@ and open gaps in [`docs/gaps/README.md`](../gaps/README.md).
 ## Active Plans
 
 | # | Title | Target Scope | Status |
-|---|---|---|---|
+|---|---|---|--- |
 | [0002](0002-universe-screen-context.md) | Universe, Classification & Screen Context for Strategies (`StrategyContext.universe/classification/screen`, `on_rebalance`) | `tantra-strategies` SDK | Proposed — research `docs/research/trendlyne-screener-alerts-mcp.md`; root plan `docs/plans/0010` (F6) |
 | [0003](0003-trade-plan-sdk.md) | Trade Plan SDK (`plan_trade`, `on_trade_action`, `partial_exit`, preset TOMLs) | `tantra-strategies` SDK | Proposed — root plan `docs/plans/0008` |
 | [0006](0006-design-review-2026-11.md) | Design review (2026-11): live-context parity, idempotent orders & packaged library contracts (gaps 0009–0018) | `tantra-strategies` SDK + `tantra_library` | Proposed (2026-11-23) — root plan `docs/plans/0021` |
+| [0007](0007-lump-sum-options-defined-risk-and-sip-swing-strategy-packs.md) | Runnable Strategy Packs for Lump-Sum QVM Allocation, ₹10k Defined-Risk Options & Monthly SIP/Swing Rotation (`on_cashflow`) | `tantra_strategies/sdk/`, `manifests/strategies/` | Proposed (2026-11-28) — gap `0019` (+ `0011` sizing dedup); root plan `docs/plans/0024` |
 
 ## Implemented Plans
 
