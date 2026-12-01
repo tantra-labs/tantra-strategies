@@ -17,7 +17,6 @@ the remaining future work is enumerated below.
 |---|-------|------|
 | [0009](0009-live-context-parity.md) | Wheel bridge/LiveContext break research-live parity: private simulator, no fill events, no cancel/resync | [0006](../plans/0006-design-review-2026-11.md) |
 | [0010](0010-order-request-idempotency-key.md) | `OrderRequest` has no client order id; `SIM-n` counters | [0006](../plans/0006-design-review-2026-11.md) |
-| [0011](0011-sizing-and-helper-duplication.md) | Duplicated sizing, percentile and IST helpers across strategies | [0006](../plans/0006-design-review-2026-11.md) |
 | [0012](0012-typed-validated-parameters.md) | `Parameter` untyped/unvalidated; unknown overrides and floats accepted | [0006](../plans/0006-design-review-2026-11.md) |
 | [0013](0013-sdk-library-import-cycle.md) | Import cycle between `tantra_strategies.sdk` and `tantra_library` | [0006](../plans/0006-design-review-2026-11.md) |
 | [0014](0014-library-provenance-and-licensing.md) | Library provenance and licence labelling (attribution, SPDX, NOTICE) | [0006](../plans/0006-design-review-2026-11.md) |
@@ -31,6 +30,7 @@ the remaining future work is enumerated below.
 
 | # | Title | Closed In |
 |---|-------|-----------|
+| 0011 | Duplicated sizing, percentile and IST helpers across strategies — `sdk/sizing.risk_per_trade_qty`, `sdk/clock` (`IST`/`to_ist`), shared `nearest_rank_percentile`; golden + `tantra.sizing.risk_budget` parity vector | 2026-12-01 (`7351573`) |
 | 0019 | Missing catalog strategy manifests for portfolio-aware ₹1L lump-sum, ₹10k defined-risk options, and ₹10k/mo SIP+swing rotation — SDK `on_cashflow`/`PortfolioBaseline` + three strategies and manifests (plan 0007); follow-up gap 0020 | 2026-12-01 (`cccff4e`) |
 | 0008 | Predictive Range recipe exits filled at bar close — SDK STOP_MARKET + OCO `Strategy.bracket`, `SimulatedContext` intrabar stop/target fills (gap-through at open, stop wins ties) | 2026-11-20 |
 | 0007 | `signal.alpha30_factor` step manifest is declarative-only (validated, not runnable) — runnable catalog strategies `equal_weight` + `alpha30_factor` (SDK `Strategy` subclasses + harness-loader `strategy.py`/`config.toml`/`step.toml` in the loader layout, registered in `registry.json`); un-skips tantra-examples `test_07_alpha30_backtest.py` (T17.6) | 2026-11-17 |

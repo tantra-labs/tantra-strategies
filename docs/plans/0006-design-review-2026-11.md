@@ -17,7 +17,7 @@ Non-goals: Parameter unification onto the wheel and `l2_sim` file splitting (roo
 |---|---|---|---|
 | [0009](../gaps/0009-live-context-parity.md) | Wheel bridge and LiveContext break research/live parity | design-flaw | high |
 | [0010](../gaps/0010-order-request-idempotency-key.md) | `OrderRequest` has no client order id | design-flaw | high |
-| [0011](../gaps/0011-sizing-and-helper-duplication.md) | Duplicated sizing, percentile and IST helpers | duplication | medium |
+| 0011 ✅ closed `7351573` | Duplicated sizing, percentile and IST helpers | duplication | medium |
 | [0012](../gaps/0012-typed-validated-parameters.md) | Untyped/unvalidated `Parameter`, float laundering | design-flaw | medium |
 | [0013](../gaps/0013-sdk-library-import-cycle.md) | `sdk` <-> `tantra_library` import cycle | refactor | medium |
 | [0014](../gaps/0014-library-provenance-and-licensing.md) | Library provenance and licence labelling | design-flaw | medium |

@@ -25,4 +25,4 @@ A mistyped config in a live manifest is accepted and trades with defaults. A flo
 ## Related
 
 - Root plan 0019 P4.5 (unify `Parameter` onto the wheel); apply this fix there if it lands first.
-- [0011](0011-sizing-and-helper-duplication.md).
+- 0011 (closed in `7351573`; [index](README.md)).
