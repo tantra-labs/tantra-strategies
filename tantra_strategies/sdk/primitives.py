@@ -22,12 +22,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from tantra_strategies.sdk.bar import Bar
+from tantra_strategies.sdk.clock import to_ist
 from tantra_strategies.sdk.levels import (
     Level,
     LevelKind,
@@ -46,7 +47,6 @@ from tantra_strategies.sdk.scene import (
 )
 from tantra_strategies.sdk.stop_protection import StopProtection, TrailMode
 
-IST = timezone(timedelta(hours=5, minutes=30))
 _PHI1 = Decimal("1.618")
 _PHI2 = Decimal("2.618")
 _TWO_DP = Decimal("0.01")
@@ -60,13 +60,8 @@ def _q2(value: Decimal) -> Decimal:
     return value.quantize(_TWO_DP, rounding=ROUND_HALF_UP)
 
 
-def _ist_dt(ts: datetime) -> datetime:
-    if ts.tzinfo is None:
-        return ts.replace(tzinfo=IST)
-    return ts.astimezone(IST)
-
-
-def _nearest_rank_percentile(values: list[Decimal], pct: int) -> Decimal:
+def nearest_rank_percentile(values: list[Decimal], pct: int) -> Decimal:
+    """Nearest-rank percentile (``pct`` in 0..100) of ``values``; input need not be sorted."""
     if not values:
         raise ValueError("percentile requires at least one value")
     ordered = sorted(values)
@@ -128,7 +123,7 @@ class SessionClock:
 
     @staticmethod
     def session_key(ts: datetime, horizon: HorizonMode, asset_class: AssetClass) -> str:
-        local = _ist_dt(ts)
+        local = to_ist(ts)
         if horizon is HorizonMode.INTRADAY:
             return local.date().isoformat()
         if horizon is HorizonMode.WEEKLY_EXPIRY:
@@ -162,7 +157,7 @@ class SessionClock:
 
     @staticmethod
     def is_daily_bar_stamp(ts: datetime) -> bool:
-        local = _ist_dt(ts)
+        local = to_ist(ts)
         return local.time() in (time(0, 0), time(5, 30), time(9, 15))
 
 
@@ -224,10 +219,10 @@ class ElephantZonesExtractor:
                     continue
                 downs.append(bars[0].open - min(b.low for b in bars))
                 ups.append(max(b.high for b in bars) - bars[0].open)
-            p_s1 = _nearest_rank_percentile(downs, int(self.support_percentiles[0]))
-            p_s2 = _nearest_rank_percentile(downs, int(self.support_percentiles[1]))
-            p_r1 = _nearest_rank_percentile(ups, int(self.resistance_percentiles[0]))
-            p_r2 = _nearest_rank_percentile(ups, int(self.resistance_percentiles[1]))
+            p_s1 = nearest_rank_percentile(downs, int(self.support_percentiles[0]))
+            p_s2 = nearest_rank_percentile(downs, int(self.support_percentiles[1]))
+            p_r1 = nearest_rank_percentile(ups, int(self.resistance_percentiles[0]))
+            p_r2 = nearest_rank_percentile(ups, int(self.resistance_percentiles[1]))
             open_px = ctx.session_open
             s1, s2 = max(_TWO_DP, open_px - p_s1), max(_TWO_DP, open_px - p_s2)
             r1, r2 = open_px + p_r1, open_px + p_r2

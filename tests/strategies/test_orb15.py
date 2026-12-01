@@ -15,7 +15,7 @@ from tantra_strategies import (
     SimulatedContext,
     SlMode,
 )
-from tantra_strategies.sdk.primitives import IST
+from tantra_strategies.sdk.clock import IST
 
 
 def _bar(instrument: str, minute_offset: int, o: str, h: str, low_s: str, c: str) -> Bar:

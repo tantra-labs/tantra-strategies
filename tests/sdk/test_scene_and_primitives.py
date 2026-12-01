@@ -33,7 +33,7 @@ from tantra_strategies.sdk import (
     ZoneExtractionContext,
     ZoneExtractor,
 )
-from tantra_strategies.sdk.primitives import IST
+from tantra_strategies.sdk.clock import IST
 
 
 def _bar(

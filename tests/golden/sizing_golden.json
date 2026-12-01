@@ -1,0 +1,12 @@
+{
+  "note": "risk_per_trade_qty golden vectors (gap 0011). parity_risk_budget=true rows must also equal tantra.sizing.risk_budget(equity, risk_pct/100, entry, entry - one_r) (lot 1, cap not binding).",
+  "cases": [
+    {"equity": "1000000", "risk_pct": "0.5", "one_r": "20", "lot": "1", "entry": "2500", "max_fraction": "0.25", "expected": "100", "parity_risk_budget": false},
+    {"equity": "1000000", "risk_pct": "0.5", "one_r": "50", "lot": "1", "entry": "100", "max_fraction": "1", "expected": "100", "parity_risk_budget": true},
+    {"equity": "500000", "risk_pct": "1", "one_r": "12.5", "lot": "75", "entry": "200", "max_fraction": "1", "expected": "375", "parity_risk_budget": false},
+    {"equity": "500000", "risk_pct": "1", "one_r": "12.5", "lot": "75", "entry": "200", "max_fraction": "0.1", "expected": "225", "parity_risk_budget": false},
+    {"equity": "500000", "risk_pct": "1", "one_r": "0", "lot": "75", "entry": "200", "max_fraction": "1", "expected": "0", "parity_risk_budget": false},
+    {"equity": "250000", "risk_pct": "0.3", "one_r": "7", "lot": "1", "entry": "1400", "max_fraction": "1", "expected": "107", "parity_risk_budget": true},
+    {"equity": "100000", "risk_pct": "0.5", "one_r": "20", "lot": "50", "entry": "300", "max_fraction": "1", "expected": "0", "parity_risk_budget": false}
+  ]
+}

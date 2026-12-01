@@ -11,6 +11,9 @@ from tantra_strategies.sdk.indicators import SMA
 class FixedFractional(Strategy):
     """Size orders as a fixed fraction of notional risked per trade.
 
+    Teaching example only (gap 0011): production strategies size through
+    ``tantra_strategies.sdk.sizing.risk_per_trade_qty``.
+
     ``quantity = (notional * risk_percent / 100) / stop_distance`` (rounded down
     to whole shares). Enters on a fast SMA crossing above a slow SMA, sizes the
     trade with the fixed-fractional rule, and exits on the cross back below.

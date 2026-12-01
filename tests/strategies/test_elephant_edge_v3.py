@@ -32,7 +32,7 @@ from tantra_strategies import (
     OrderSide,
     SimulatedContext,
 )
-from tantra_strategies.sdk.primitives import IST
+from tantra_strategies.sdk.clock import IST
 
 RELIANCE = "NSE:RELIANCE-EQ"
 MCX_GOLD = "MCX:GOLD"

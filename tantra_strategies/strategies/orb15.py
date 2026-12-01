@@ -11,7 +11,7 @@ signal logic. Zero floats: exact ``Decimal`` arithmetic throughout.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import time, timedelta, timezone
+from datetime import time
 from decimal import ROUND_DOWN, Decimal
 from typing import Any
 
@@ -54,8 +54,8 @@ from tantra_strategies.sdk import (
     TrailMode,
     ZoneExtractionContext,
 )
-
-IST = timezone(timedelta(hours=5, minutes=30))
+from tantra_strategies.sdk.clock import to_ist
+from tantra_strategies.sdk.sizing import risk_per_trade_qty
 
 
 def _parse_time(value: str) -> time:
@@ -274,8 +274,7 @@ class Orb15Strategy(Strategy):
         )
 
     def _local_time(self, bar: Bar) -> time:
-        ts = bar.ts if bar.ts.tzinfo is not None else bar.ts.replace(tzinfo=IST)
-        return ts.astimezone(IST).time()
+        return to_ist(bar.ts).time()
 
     def _effective_window(self) -> tuple[str, str]:
         if self._explicit_entry_window:
@@ -308,18 +307,14 @@ class Orb15Strategy(Strategy):
             return None
 
     def _position_size(self, entry: Decimal, one_r: Decimal) -> Decimal:
-        if one_r <= 0 or entry <= 0:
-            return Decimal(0)
-        equity = Decimal(str(self.account_equity))
-        risk = equity * Decimal(str(self.risk_per_trade_pct)) / Decimal(100)
-        lot = Decimal(str(self.lot_size))
-        lots = (risk / one_r / lot).to_integral_value(rounding=ROUND_DOWN)
-        qty = lots * lot
-        cap = equity * Decimal(str(self.max_position_fraction))
-        if qty * entry > cap:
-            max_qty = (cap / entry).to_integral_value(rounding=ROUND_DOWN)
-            qty = (max_qty / lot).to_integral_value(rounding=ROUND_DOWN) * lot
-        return qty
+        return risk_per_trade_qty(
+            equity=Decimal(str(self.account_equity)),
+            risk_pct=Decimal(str(self.risk_per_trade_pct)),
+            one_r=one_r,
+            lot=Decimal(str(self.lot_size)),
+            entry=entry,
+            max_fraction=Decimal(str(self.max_position_fraction)),
+        )
 
     def _evaluate_breakout(self, bar: Bar, bar_idx: int) -> None:
         if self._level_map is None:

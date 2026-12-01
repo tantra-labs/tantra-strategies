@@ -30,8 +30,8 @@ exact ``Decimal``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
-from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, Decimal
+from datetime import time
+from decimal import ROUND_DOWN, ROUND_FLOOR, Decimal
 from itertools import pairwise
 from typing import Any
 
@@ -79,8 +79,9 @@ from tantra_strategies.sdk import (
     ZoneExtractionContext,
     ZoneExtractor,
 )
-
-IST = timezone(timedelta(hours=5, minutes=30))
+from tantra_strategies.sdk.clock import to_ist
+from tantra_strategies.sdk.primitives import nearest_rank_percentile
+from tantra_strategies.sdk.sizing import risk_per_trade_qty
 
 ANCHOR_KINDS: frozenset[LevelKind] = frozenset(
     {
@@ -155,21 +156,6 @@ def _is_hold(bar: Bar) -> bool:
     if rng <= 0:
         return False
     return _body(bar) <= Decimal("0.5") * rng
-
-
-def _nearest_rank_percentile(values: list[Decimal], pct: int) -> Decimal:
-    """Nearest-rank percentile of an ascending-sorted Decimal list."""
-    if not values:
-        raise ValueError("percentile requires at least one value")
-    n = len(values)
-    rank = (Decimal(pct) * Decimal(n) / Decimal(100)).to_integral_value(rounding=ROUND_CEILING)
-    return values[max(0, min(n - 1, int(rank) - 1))]
-
-
-def _ist_datetime(ts: datetime) -> datetime:
-    if ts.tzinfo is None:
-        return ts.replace(tzinfo=IST)
-    return ts.astimezone(IST)
 
 
 def _parse_time(value: str) -> time:
@@ -401,7 +387,7 @@ class ElephantEdgeStrategy(Strategy):
 
     def _session_key_for(self, bar: Bar) -> Any:
         if self._horizon_enum is HorizonMode.INTRADAY:
-            return _ist_datetime(bar.ts).date()
+            return to_ist(bar.ts).date()
         return SessionClock.session_key(bar.ts, self._horizon_enum, self._asset_enum)
 
     def _update_session(self, bar: Bar) -> None:
@@ -435,11 +421,11 @@ class ElephantEdgeStrategy(Strategy):
 
     @staticmethod
     def _ist_time(bar: Bar) -> time:
-        return _ist_datetime(bar.ts).time()
+        return to_ist(bar.ts).time()
 
     @staticmethod
     def _ist_date(bar: Bar) -> Any:
-        return _ist_datetime(bar.ts).date()
+        return to_ist(bar.ts).date()
 
     def _effective_entry_window(self) -> tuple[str, str]:
         if self._explicit_entry_window:
@@ -569,14 +555,10 @@ class ElephantEdgeStrategy(Strategy):
             for bars in prior.values():
                 downs.append(bars[0].open - min(b.low for b in bars))
                 ups.append(max(b.high for b in bars) - bars[0].open)
-            p25 = _nearest_rank_percentile(sorted(downs), int(self.elephant_support_percentiles[0]))
-            p35 = _nearest_rank_percentile(sorted(downs), int(self.elephant_support_percentiles[1]))
-            p63 = _nearest_rank_percentile(
-                sorted(ups), int(self.elephant_resistance_percentiles[0])
-            )
-            p74 = _nearest_rank_percentile(
-                sorted(ups), int(self.elephant_resistance_percentiles[1])
-            )
+            p25 = nearest_rank_percentile(sorted(downs), int(self.elephant_support_percentiles[0]))
+            p35 = nearest_rank_percentile(sorted(downs), int(self.elephant_support_percentiles[1]))
+            p63 = nearest_rank_percentile(sorted(ups), int(self.elephant_resistance_percentiles[0]))
+            p74 = nearest_rank_percentile(sorted(ups), int(self.elephant_resistance_percentiles[1]))
             open_price = self._session_open
             s1, s2 = open_price - p25, open_price - p35
             r1, r2 = open_price + p63, open_price + p74
@@ -837,7 +819,7 @@ class ElephantEdgeStrategy(Strategy):
         """Mid-Month reversal gate: +1 counter-trend reversal, -1 late breakout."""
         if not self.use_mid_month_cycle:
             return 0
-        if _ist_datetime(bar.ts).date().day not in self.mid_month_window_days:
+        if to_ist(bar.ts).date().day not in self.mid_month_window_days:
             return 0
         atr = self._atr_value()
         if atr is None or atr <= 0:
@@ -1204,19 +1186,14 @@ class ElephantEdgeStrategy(Strategy):
         return equity * Decimal(str(self.risk_per_trade_pct)) / Decimal(100)
 
     def _position_size(self, entry: Decimal, one_r: Decimal) -> Decimal:
-        if one_r <= 0:
-            return Decimal(0)
-        lot = Decimal(str(self.lot_size))
-        if lot <= 0:
-            return Decimal(0)
-        quantity_raw = self._risk_amount() / one_r
-        lots = (quantity_raw / lot).to_integral_value(rounding=ROUND_DOWN)
-        quantity = lots * lot
-        cap_notional = Decimal(str(self.account_equity)) * Decimal(str(self.max_position_fraction))
-        if quantity * entry > cap_notional:
-            max_quantity = (cap_notional / entry).to_integral_value(rounding=ROUND_DOWN)
-            quantity = (max_quantity / lot).to_integral_value(rounding=ROUND_DOWN) * lot
-        return quantity
+        return risk_per_trade_qty(
+            equity=Decimal(str(self.account_equity)),
+            risk_pct=Decimal(str(self.risk_per_trade_pct)),
+            one_r=one_r,
+            lot=Decimal(str(self.lot_size)),
+            entry=entry,
+            max_fraction=Decimal(str(self.max_position_fraction)),
+        )
 
     def _volume_filter(self, bar: Bar) -> bool:
         avg = self._volume_avg()
