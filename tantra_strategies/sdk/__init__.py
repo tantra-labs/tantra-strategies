@@ -42,7 +42,9 @@ from tantra_strategies.sdk.parameter import Parameter
 from tantra_strategies.sdk.portfolio import (
     CashFlowEvent,
     PortfolioBaseline,
+    PortfolioPort,
     PortfolioUnavailable,
+    RuntimePortfolioPort,
     cashflow_events_from_schedule,
 )
 from tantra_strategies.sdk.primitives import (
@@ -89,7 +91,7 @@ from tantra_strategies.sdk.scene import (
 from tantra_strategies.sdk.stop_protection import StopProtection, StopUpdate, TrailMode
 from tantra_strategies.sdk.strategy import Strategy
 from tantra_strategies.sdk.tick import Tick
-from tantra_strategies.sdk.wheel_bridge import WheelSdkBridge
+from tantra_strategies.sdk.wheel_bridge import BasketWheelSdkBridge, WheelSdkBridge
 
 __all__ = [
     "ATR",
@@ -99,6 +101,7 @@ __all__ = [
     "AdrPct",
     "AssetClass",
     "Bar",
+    "BasketWheelSdkBridge",
     "BollingerBands",
     "CashFlowEvent",
     "ChandelierExit",
@@ -145,8 +148,10 @@ __all__ = [
     "OverlaySceneEmitter",
     "Parameter",
     "PortfolioBaseline",
+    "PortfolioPort",
     "PortfolioUnavailable",
     "PositionIntent",
+    "RuntimePortfolioPort",
     "SceneLayerGroup",
     "SceneLayerMask",
     "SessionClock",

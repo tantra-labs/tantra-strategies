@@ -177,7 +177,7 @@ def test_protocol_conformance_and_live_unavailable() -> None:
     assert isinstance(SimulatedContext(), StrategyContext)
     live = LiveContext(Feed(), Gateway())
     assert isinstance(live, StrategyContext)
-    with pytest.raises(PortfolioUnavailable, match="0020"):
+    with pytest.raises(PortfolioUnavailable, match="PortfolioPort"):
         live.cash()
-    with pytest.raises(PortfolioUnavailable, match="0020"):
+    with pytest.raises(PortfolioUnavailable, match="PortfolioPort"):
         live.portfolio_baseline()

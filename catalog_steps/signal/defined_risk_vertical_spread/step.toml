@@ -1,0 +1,23 @@
+# defined_risk_vertical_spread runnable catalog step (root plan 0024 UC2), run via strategy.py + config.toml.
+schema = 1
+id = "signal.defined_risk_vertical_spread"
+kind = "signal"
+title = "Defined Risk Vertical Spread"
+description = "Defined-risk vertical option spread with an explicit refusal path that falls back to an index ETF."
+tags = ["uc2", "signal", "sdk"]
+version = "1.0.0"
+strategy_api_version = "1.0.0"
+
+[params]
+
+[requires]
+
+[consumes]
+shape = "universe"
+columns = ["symbol"]
+
+[emits]
+shape = "orders"
+adds = []
+report = []
+reportable = []

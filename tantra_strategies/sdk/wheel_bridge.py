@@ -20,6 +20,7 @@ from typing import Any, Protocol, cast
 
 from tantra_strategies.sdk.bar import Bar
 from tantra_strategies.sdk.context import SimulatedContext
+from tantra_strategies.sdk.portfolio import CashFlowEvent, PortfolioBaseline
 from tantra_strategies.sdk.scene import OverlayScene
 from tantra_strategies.sdk.strategy import Strategy
 
@@ -153,6 +154,130 @@ class WheelSdkBridge:
                 strategy_id=self._empty_scene_id, symbol=self._instrument, timeframe="1m"
             )
         return cast(OverlayScene, cast(Any, self._strategy).emit_scene())
+
+    def stop(self) -> None:
+        if self._strategy is not None:
+            self._strategy.on_stop()
+
+
+def _require_inr(currency: Any, what: str) -> None:
+    """The SDK simulates in INR only; refuse anything else instead of relabelling it."""
+    code = str(getattr(currency, "value", currency)).upper()
+    if code != "INR":
+        raise ValueError(f"{what} is in {code}; the SDK bridge supports INR only")
+
+
+class BasketWheelSdkBridge:
+    """Run a multi-instrument SDK strategy inside a wheel strategy host.
+
+    Mirrors :class:`WheelSdkBridge` for baskets: every wheel bar is mapped to an SDK
+    instrument (``EXCHANGE:SYMBOL``), the SDK strategy runs against a private
+    :class:`SimulatedContext` seeded from the host's cash and portfolio baseline, cash-flow
+    deposits are forwarded to ``on_cashflow``, and every known instrument is reconciled.
+
+    Caveat: the SDK simulator fills at the bar close / deposit, while the host fills at the
+    next open with costs, so host cash can run short and reject a mirrored buy; the bridge
+    retries the remaining delta on later bars.
+    """
+
+    def __init__(self, factory: Callable[[], Strategy]) -> None:
+        self._factory = factory
+        self._sim = SimulatedContext()
+        self._strategy: Strategy | None = None
+        self._iids: dict[str, Any] = {}
+
+    @property
+    def sdk_strategy(self) -> Strategy | None:
+        return self._strategy
+
+    def start(self, host: Any) -> None:
+        self._sim = SimulatedContext()
+        self._iids = {}
+        ctx = getattr(host, "ctx", None)
+        if ctx is not None:
+            cash = ctx.cash()
+            _require_inr(cash.currency, "host cash")
+            self._sim.seed_cash(Decimal(str(cash.amount)))
+            baseline = ctx.portfolio_baseline()
+            if baseline is not None:
+                for value in baseline.holdings_value.values():
+                    _require_inr(value.currency, "host holding value")
+                self._sim.seed_portfolio_baseline(
+                    PortfolioBaseline(
+                        holdings_value={
+                            f"{iid.exchange}:{iid.symbol}": Decimal(str(m.amount))
+                            for iid, m in baseline.holdings_value.items()
+                        },
+                        sectors={
+                            f"{iid.exchange}:{iid.symbol}": sector
+                            for iid, sector in baseline.sectors.items()
+                        },
+                        sector_caps=dict(baseline.sector_caps),
+                        default_sector_cap=baseline.default_sector_cap,
+                    )
+                )
+        strategy = self._factory()
+        strategy._context = self._sim
+        strategy.on_start()
+        self._strategy = strategy
+
+    def on_wheel_bar(self, host: Any, bar: Any) -> None:
+        if self._strategy is None:
+            self.start(host)
+        assert self._strategy is not None
+        iid = bar.instrument_id
+        instrument = f"{iid.exchange}:{iid.symbol}"
+        self._iids[instrument] = iid
+        sdk_bar = Bar(
+            instrument=instrument,
+            ts=_coerce_datetime(bar.ts),
+            open=Decimal(str(bar.open)),
+            high=Decimal(str(bar.high)),
+            low=Decimal(str(bar.low)),
+            close=Decimal(str(bar.close)),
+            volume=int(getattr(bar, "volume", 0)),
+        )
+        self._sim.feed(sdk_bar)
+        for event in self._sim._drain_outbox():
+            self._strategy.on_order_event(event)
+        self._strategy.on_bar(sdk_bar)
+        self.reconcile_all(host)
+
+    def on_wheel_cashflow(self, host: Any, flow: Any) -> None:
+        _require_inr(flow.amount.currency, "cash flow")
+        event = CashFlowEvent(
+            date=flow.date,
+            amount=Decimal(str(flow.amount.amount)),
+            installment=flow.installment,
+        )
+        if self._strategy is None:
+            # start() seeds the host's cash, which the runner has already credited with
+            # this deposit: crediting the sim again would double count it.
+            self.start(host)
+        else:
+            self._sim.deposit(event)
+        assert self._strategy is not None
+        self._strategy.on_cashflow(event)
+        for order_event in self._sim._drain_outbox():
+            self._strategy.on_order_event(order_event)
+        self.reconcile_all(host)
+
+    def reconcile_all(self, host: Any) -> None:
+        """Bring every known host position to the SDK position (busy instruments retry later)."""
+        ctx = getattr(host, "ctx", None)
+        for instrument in sorted(self._iids):
+            iid = self._iids[instrument]
+            if ctx is not None and ctx.busy(iid):
+                continue
+            delta = self._sim.position(instrument) - Decimal(str(host.position(iid)))
+            if delta > 0:
+                host.buy(iid, delta)
+            elif delta < 0:
+                # Long-only mirror: never sell more than the host holds (no host short).
+                held = Decimal(str(host.position(iid)))
+                quantity = min(-delta, max(held, Decimal(0)))
+                if quantity > 0:
+                    host.sell(iid, quantity)
 
     def stop(self) -> None:
         if self._strategy is not None:

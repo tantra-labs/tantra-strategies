@@ -1,0 +1,23 @@
+# monthly_sip_swing_core_satellite runnable catalog step (root plan 0024 UC3), run via strategy.py + config.toml.
+schema = 1
+id = "signal.monthly_sip_swing_core_satellite"
+kind = "signal"
+title = "Monthly Sip Swing Core Satellite"
+description = "Monthly SIP split between core index ETFs and a chandelier-guarded swing sleeve."
+tags = ["uc3", "signal", "sdk"]
+version = "1.0.0"
+strategy_api_version = "1.0.0"
+
+[params]
+
+[requires]
+
+[consumes]
+shape = "universe"
+columns = ["symbol"]
+
+[emits]
+shape = "orders"
+adds = []
+report = []
+reportable = []

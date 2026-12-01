@@ -6,7 +6,7 @@ import datetime
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 UNCLASSIFIED = "UNCLASSIFIED"
 
@@ -81,6 +81,63 @@ class PortfolioBaseline:
         return cap if cap is not None else self.default_sector_cap
 
 
+@runtime_checkable
+class PortfolioPort(Protocol):
+    """Injected source of the account cash balance and the existing-holdings baseline."""
+
+    def cash(self) -> Decimal: ...
+
+    def baseline(self) -> PortfolioBaseline: ...
+
+
+class RuntimePortfolioPort:
+    """:class:`PortfolioPort` backed by ``tantra.client.Client.portfolio_summary()``.
+
+    Holdings are keyed ``"{exchange}:{symbol}"`` using the runtime symbols verbatim (no
+    symbol normalisation); market values for the same instrument across accounts are summed.
+    Sector classification and caps are supplied by the caller.
+    """
+
+    def __init__(
+        self,
+        client: Any,
+        *,
+        sectors: Mapping[str, str] | None = None,
+        sector_caps: Mapping[str, Decimal] | None = None,
+        default_sector_cap: Decimal | None = None,
+    ) -> None:
+        self._client = client
+        self._sectors = dict(sectors or {})
+        self._sector_caps = dict(sector_caps or {})
+        self._default_sector_cap = default_sector_cap
+
+    def _summary(self) -> Any:
+        summary = self._client.portfolio_summary()
+        currency = str(summary.get("base_currency", "INR")).upper()
+        if currency != "INR":
+            raise PortfolioUnavailable(
+                f"portfolio base currency is {currency}; the SDK supports INR only"
+            )
+        return summary
+
+    def cash(self) -> Decimal:
+        return Decimal(str(self._summary()["cash"]))
+
+    def baseline(self) -> PortfolioBaseline:
+        summary = self._summary()
+        values: dict[str, Decimal] = {}
+        for holding in summary.get("holdings", []):
+            inst = holding["instrument"]
+            key = f"{inst['exchange']}:{inst['symbol']}"
+            values[key] = values.get(key, Decimal(0)) + Decimal(str(holding["market_value"]))
+        return PortfolioBaseline(
+            holdings_value=values,
+            sectors=dict(self._sectors),
+            sector_caps=dict(self._sector_caps),
+            default_sector_cap=self._default_sector_cap,
+        )
+
+
 def cashflow_events_from_schedule(schedule: Mapping[str, Any]) -> list[CashFlowEvent]:
     """Expand a wheel cash-flow schedule into dated events.
 
@@ -94,5 +151,6 @@ def cashflow_events_from_schedule(schedule: Mapping[str, Any]) -> list[CashFlowE
     events: list[CashFlowEvent] = []
     for index, day in enumerate(dates, start=1):
         amount = periodic + initial if index == 1 else periodic
-        events.append(CashFlowEvent(date=day, amount=amount, installment=index))
+        if amount > 0:  # same rule as tantra.funding.cashflows_from_schedule
+            events.append(CashFlowEvent(date=day, amount=amount, installment=index))
     return events

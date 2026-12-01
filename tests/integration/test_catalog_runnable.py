@@ -36,6 +36,9 @@ _RUNNABLE = [
     "elephant_edge_v3",
     "pr_trend_pullback",
     "pr_vidya_breakout",
+    "qvm_diversified_lumpsum",
+    "defined_risk_vertical_spread",
+    "monthly_sip_swing_core_satellite",
 ]
 
 
@@ -96,6 +99,16 @@ def test_load_named_resolves_and_instantiates(name: str) -> None:
     strategy = loaded.instantiate()
     assert getattr(strategy, "name", None) == name
     assert loaded.config.params.get("universe") == "nifty200_alpha_30"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["qvm_diversified_lumpsum", "defined_risk_vertical_spread", "monthly_sip_swing_core_satellite"],
+)
+def test_load_named_resolves_uc_steps(name: str) -> None:
+    loaded = _load_named(name)
+    assert loaded.name == name
+    assert loaded.instantiate().name == name
 
 
 def test_load_named_resolves_elephant_edge_v3() -> None:

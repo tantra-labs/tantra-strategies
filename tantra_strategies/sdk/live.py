@@ -20,7 +20,11 @@ from tantra_strategies.sdk.order import (
     OrderSide,
     OrderStatus,
 )
-from tantra_strategies.sdk.portfolio import PortfolioBaseline, PortfolioUnavailable
+from tantra_strategies.sdk.portfolio import (
+    PortfolioBaseline,
+    PortfolioPort,
+    PortfolioUnavailable,
+)
 from tantra_strategies.sdk.tick import Tick
 
 
@@ -51,9 +55,11 @@ class LiveContext:
         feed: MarketDataFeed,
         gateway: ExecutionGateway,
         logger: logging.Logger | None = None,
+        portfolio: PortfolioPort | None = None,
     ) -> None:
         self._feed = feed
         self._gateway = gateway
+        self._portfolio = portfolio
         self._prices: dict[str, Decimal] = {}
         self._positions: dict[str, Decimal] = {}
         self.events: list[OrderEvent] = []
@@ -89,19 +95,19 @@ class LiveContext:
             "tracked by tantra-data/docs/gaps/0016"
         )
 
-    # stand-in until tantra-strategies/docs/gaps/0020-live-context-cash-and-portfolio-baseline.md
-    def cash(self) -> Decimal:
-        raise PortfolioUnavailable(
-            "no cash balance wired; tracked by "
-            "tantra-strategies/docs/gaps/0020-live-context-cash-and-portfolio-baseline.md"
-        )
+    def _port(self) -> PortfolioPort:
+        if self._portfolio is None:
+            raise PortfolioUnavailable(
+                "no PortfolioPort wired into LiveContext; "
+                "pass portfolio=RuntimePortfolioPort(client)"
+            )
+        return self._portfolio
 
-    # stand-in until tantra-strategies/docs/gaps/0020-live-context-cash-and-portfolio-baseline.md
+    def cash(self) -> Decimal:
+        return self._port().cash()
+
     def portfolio_baseline(self) -> PortfolioBaseline:
-        raise PortfolioUnavailable(
-            "no portfolio baseline wired; tracked by "
-            "tantra-strategies/docs/gaps/0020-live-context-cash-and-portfolio-baseline.md"
-        )
+        return self._port().baseline()
 
     def submit(self, request: OrderRequest) -> OrderEvent:
         self.orders.append(request)
