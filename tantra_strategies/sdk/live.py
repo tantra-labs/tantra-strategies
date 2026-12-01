@@ -20,6 +20,7 @@ from tantra_strategies.sdk.order import (
     OrderSide,
     OrderStatus,
 )
+from tantra_strategies.sdk.portfolio import PortfolioBaseline, PortfolioUnavailable
 from tantra_strategies.sdk.tick import Tick
 
 
@@ -86,6 +87,20 @@ class LiveContext:
         raise OptionsUnavailable(
             f"no options feed wired for {instrument} expiry={expiry}; "
             "tracked by tantra-data/docs/gaps/0016"
+        )
+
+    # stand-in until tantra-strategies/docs/gaps/0020-live-context-cash-and-portfolio-baseline.md
+    def cash(self) -> Decimal:
+        raise PortfolioUnavailable(
+            "no cash balance wired; tracked by "
+            "tantra-strategies/docs/gaps/0020-live-context-cash-and-portfolio-baseline.md"
+        )
+
+    # stand-in until tantra-strategies/docs/gaps/0020-live-context-cash-and-portfolio-baseline.md
+    def portfolio_baseline(self) -> PortfolioBaseline:
+        raise PortfolioUnavailable(
+            "no portfolio baseline wired; tracked by "
+            "tantra-strategies/docs/gaps/0020-live-context-cash-and-portfolio-baseline.md"
         )
 
     def submit(self, request: OrderRequest) -> OrderEvent:

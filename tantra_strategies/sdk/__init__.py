@@ -39,6 +39,12 @@ from tantra_strategies.sdk.order import (
     TimeInForce,
 )
 from tantra_strategies.sdk.parameter import Parameter
+from tantra_strategies.sdk.portfolio import (
+    CashFlowEvent,
+    PortfolioBaseline,
+    PortfolioUnavailable,
+    cashflow_events_from_schedule,
+)
 from tantra_strategies.sdk.primitives import (
     AssetClass,
     ElephantZonesExtractor,
@@ -94,6 +100,7 @@ __all__ = [
     "AssetClass",
     "Bar",
     "BollingerBands",
+    "CashFlowEvent",
     "ChandelierExit",
     "ChandelierExitValue",
     "ChartPointSpec",
@@ -137,6 +144,8 @@ __all__ = [
     "OverlayScene",
     "OverlaySceneEmitter",
     "Parameter",
+    "PortfolioBaseline",
+    "PortfolioUnavailable",
     "PositionIntent",
     "SceneLayerGroup",
     "SceneLayerMask",
@@ -162,4 +171,5 @@ __all__ = [
     "ZoneBandSpec",
     "ZoneExtractionContext",
     "ZoneExtractor",
+    "cashflow_events_from_schedule",
 ]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Protocol, runtime_checkable
 
@@ -15,6 +16,7 @@ from tantra_strategies.sdk.order import (
     OrderStatus,
     OrderType,
 )
+from tantra_strategies.sdk.portfolio import CashFlowEvent, PortfolioBaseline
 from tantra_strategies.sdk.tick import Tick
 
 
@@ -40,6 +42,8 @@ class StrategyContext(Protocol):
     def position(self, instrument: str) -> Decimal: ...
     def level_map(self) -> LevelMap: ...
     def options_snapshot(self, instrument: str, expiry: str | None = None) -> OptionsSnapshot: ...
+    def cash(self) -> Decimal: ...
+    def portfolio_baseline(self) -> PortfolioBaseline: ...
 
 
 class SimulatedContext:
@@ -70,11 +74,14 @@ class SimulatedContext:
         # submit so a bracket can never leave an orphaned leg resting.
         self._closed_groups: set[str] = set()
         self._outbox: list[OrderEvent] = []
+        self._cash = Decimal(0)
+        self._baseline = PortfolioBaseline()
         self._counter = 0
         self._level_map: LevelMap | None = None
         self._options: dict[tuple[str, str | None], OptionsSnapshot] = {}
         self.events: list[OrderEvent] = []
         self.orders: list[OrderRequest] = []
+        self.undelivered_cashflows: list[CashFlowEvent] = []
         self.logger = logger or logging.getLogger("tantra.strategy")
 
     def feed(self, bar: Bar) -> None:
@@ -105,6 +112,28 @@ class SimulatedContext:
     def seed_options(self, snapshot: OptionsSnapshot) -> None:
         """Seed an options snapshot, keyed by (instrument, expiry)."""
         self._options[(snapshot.instrument, snapshot.expiry)] = snapshot
+
+    def seed_cash(self, amount: Decimal) -> None:
+        """Set the starting cash balance."""
+        self._cash = amount
+
+    def seed_portfolio_baseline(self, baseline: PortfolioBaseline) -> None:
+        """Seed the existing-holdings baseline the strategy sees."""
+        self._baseline = baseline
+
+    def deposit(self, event: CashFlowEvent) -> None:
+        """Credit a cash-flow event to the cash balance."""
+        self._cash += event.amount
+
+    def cash(self) -> Decimal:
+        """Cash balance. May go negative: fills are never rejected for lack of cash.
+
+        Fees/slippage are covered by gap 0018.
+        """
+        return self._cash
+
+    def portfolio_baseline(self) -> PortfolioBaseline:
+        return self._baseline
 
     def level_map(self) -> LevelMap:
         if self._level_map is None:
@@ -170,15 +199,31 @@ class SimulatedContext:
         self.events.append(event)
         return event
 
-    def run(self, strategy: object, bars: list[Bar]) -> None:
-        """Drive a strategy through a bar sequence deterministically."""
+    def run(
+        self,
+        strategy: object,
+        bars: list[Bar],
+        cashflows: Sequence[CashFlowEvent] = (),
+    ) -> None:
+        """Drive a strategy through a bar sequence deterministically.
+
+        Each cash flow is delivered once, in date order, on the first bar whose date is
+        on/after the event date (after the outbox drain, before ``on_bar``). Flows dated
+        after the last bar are not delivered; they are left in ``undelivered_cashflows``.
+        """
         strategy._context = self  # type: ignore[attr-defined]
+        pending = sorted(cashflows, key=lambda e: (e.date, e.installment))
         strategy.on_start()  # type: ignore[attr-defined]
         for bar in bars:
             self.feed(bar)
             for event in self._drain_outbox():
                 strategy.on_order_event(event)  # type: ignore[attr-defined]
+            while pending and pending[0].date <= bar.ts.date():
+                flow = pending.pop(0)
+                self.deposit(flow)
+                strategy.on_cashflow(flow)  # type: ignore[attr-defined]
             strategy.on_bar(bar)  # type: ignore[attr-defined]
+        self.undelivered_cashflows = list(pending)
         strategy.on_stop()  # type: ignore[attr-defined]
 
     # gap 0001 (tantra-strategies/docs/gaps/0001-*): tick dispatch entry point.
@@ -282,6 +327,7 @@ class SimulatedContext:
         self._positions[request.instrument] = (
             self._positions.get(request.instrument, Decimal(0)) + signed
         )
+        self._cash -= signed * price
         event = OrderEvent(
             order_id=order_id,
             instrument=request.instrument,

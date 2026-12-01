@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from decimal import Decimal
 
 from tantra_strategies.sdk.bar import Bar
@@ -23,6 +24,7 @@ from tantra_strategies.sdk.order import (
     OrderSide,
     OrderType,
 )
+from tantra_strategies.sdk.portfolio import CashFlowEvent, PortfolioBaseline, PortfolioUnavailable
 from tantra_strategies.sdk.stop_protection import StopProtection, StopUpdate, TrailMode
 from tantra_strategies.sdk.tick import Tick
 
@@ -102,6 +104,7 @@ class Strategy:
     def on_order_event(self, event: OrderEvent) -> None: ...
     def on_stop_update(self, event: StopUpdate) -> None: ...
     def on_stop(self) -> None: ...
+    def on_cashflow(self, event: CashFlowEvent) -> None: ...
 
     # -- execution ----------------------------------------------------------
     def buy(
@@ -190,6 +193,12 @@ class Strategy:
 
     def current_price(self, instrument: str) -> Decimal:
         return self._require_context().current_price(instrument)
+
+    def cash(self) -> Decimal:
+        return self._require_context().cash()
+
+    def portfolio_baseline(self) -> PortfolioBaseline:
+        return self._require_context().portfolio_baseline()
 
     def stop_loss(
         self,
@@ -282,12 +291,22 @@ class Strategy:
     # -- harness ------------------------------------------------------------
     # gap 0001 (tantra-strategies/docs/gaps/0001-*): tick dispatch entry point.
     # gap 0002 (tantra-strategies/docs/gaps/0002-*): live/feed-backed context seam.
-    def run(self, context: StrategyContext, bars: list[Bar]) -> None:
+    def run(
+        self,
+        context: StrategyContext,
+        bars: list[Bar],
+        cashflows: Sequence[CashFlowEvent] = (),
+    ) -> None:
         """Drive the strategy through a bar sequence (sim or live parity)."""
         drive = getattr(context, "run", None)
         if drive is not None:
-            drive(self, bars)
+            if cashflows:
+                drive(self, bars, cashflows=cashflows)
+            else:
+                drive(self, bars)
         else:
+            if cashflows:
+                raise PortfolioUnavailable("context cannot deliver cash flows (gap 0020)")
             self._context = context
             self.on_start()
             for bar in bars:
