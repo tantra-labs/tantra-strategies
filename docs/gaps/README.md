@@ -24,12 +24,12 @@ the remaining future work is enumerated below.
 | [0016](0016-package-data-and-py-typed.md) | Manifests/catalog not packaged; no `py.typed` | [0006](../plans/0006-design-review-2026-11.md) |
 | [0017](0017-dependency-pins-and-wheel-contract.md) | Dependency pins and wheel version contract | [0006](../plans/0006-design-review-2026-11.md) |
 | [0018](0018-simulated-context-fill-model.md) | `SimulatedContext` fills at close without tick rounding, fees or slippage | [0006](../plans/0006-design-review-2026-11.md) |
-| [0020](0020-live-context-cash-and-portfolio-baseline.md) | `LiveContext` cash/portfolio baseline unwired; UC1–UC3 lack catalog-step twins (needs tantra-ffi gap 0013) | 0007 (implemented, [plans index](../plans/README.md)) |
 
 ## Closed Gaps
 
 | # | Title | Closed In |
 |---|-------|-----------|
+| 0020 | `LiveContext` cash/portfolio baseline unwired; UC1–UC3 lacked catalog-step twins — `PortfolioPort` / `RuntimePortfolioPort` (`tantra.client.portfolio_summary`), `BasketWheelSdkBridge`, three `catalog_steps` twins + `registry.json` (wheel side tantra-ffi `e609f07`, runner tantra-examples `72f5248`). QVM factor-score fallback stays cited against tantra-data plan 0008 | 2026-12-01 (`4e54987`) |
 | 0011 | Duplicated sizing, percentile and IST helpers across strategies — `sdk/sizing.risk_per_trade_qty`, `sdk/clock` (`IST`/`to_ist`), shared `nearest_rank_percentile`; golden + `tantra.sizing.risk_budget` parity vector | 2026-12-01 (`7351573`) |
 | 0019 | Missing catalog strategy manifests for portfolio-aware ₹1L lump-sum, ₹10k defined-risk options, and ₹10k/mo SIP+swing rotation — SDK `on_cashflow`/`PortfolioBaseline` + three strategies and manifests (plan 0007); follow-up gap 0020 | 2026-12-01 (`cccff4e`) |
 | 0008 | Predictive Range recipe exits filled at bar close — SDK STOP_MARKET + OCO `Strategy.bracket`, `SimulatedContext` intrabar stop/target fills (gap-through at open, stop wins ties) | 2026-11-20 |
