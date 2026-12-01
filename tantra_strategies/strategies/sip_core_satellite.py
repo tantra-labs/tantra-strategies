@@ -101,12 +101,14 @@ class MonthlySipSwingCoreSatellite(Strategy):
         self._buy_satellites()
 
     def _buy_core(self, budget: Decimal) -> None:
-        priced = [c for c in self._core if c in self._last]
+        priced = [c for c in self._core if self._last.get(c, Decimal(0)) > 0]
+        budget = min(budget, self.cash())
         if not priced or budget <= 0:
             return
         share = budget / len(priced)
         for name in sorted(priced, key=lambda c: (self._value(c), c)):
-            quantity = share // self._last[name]
+            price = self._last[name]
+            quantity = min(share, self.cash()) // price
             if quantity >= 1:
                 self.buy(name, quantity)
 

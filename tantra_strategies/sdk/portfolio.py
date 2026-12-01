@@ -28,9 +28,9 @@ def instrument_id(instrument: str) -> dict[str, str]:
     return {"exchange": exchange, "symbol": symbol}
 
 
-def money(amount: Decimal) -> dict[str, str]:
-    """INR ``Money`` in the wheel JSON shape."""
-    return {"amount": str(amount), "currency": "Inr"}
+def money(amount: Decimal, currency: str = "Inr") -> dict[str, str]:
+    """``Money`` in the wheel JSON shape (``currency`` uses the wheel's ``Inr`` spelling)."""
+    return {"amount": str(amount), "currency": currency}
 
 
 class PortfolioUnavailable(RuntimeError):

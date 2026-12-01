@@ -147,3 +147,10 @@ def test_waits_for_cash_before_deploying() -> None:
     strategy.run(ctx, _bars(2))
     assert strategy.allocation == []
     assert ctx.orders == []
+
+
+def test_malformed_factor_score_is_a_value_error() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="factor_scores"):
+        _run(factor_scores=f"{MEMBERS[0]}=abc")

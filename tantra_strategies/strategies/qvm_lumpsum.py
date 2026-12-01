@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from tantra_strategies.sdk import Bar, Parameter, Strategy
@@ -99,7 +99,12 @@ class QvmDiversifiedLumpSum(Strategy):
                 # QVM factor scores are supplied by the caller's screen until
                 # tantra-data/docs/plans/0008-screen-dsl-catalog-qvm.md lands;
                 # momentum ROC is the fallback
-                scores[member] = Decimal(supplied[member])
+                try:
+                    scores[member] = Decimal(supplied[member])
+                except InvalidOperation as exc:
+                    raise ValueError(
+                        f"factor_scores entry for {member} is not a decimal: {supplied[member]!r}"
+                    ) from exc
             else:
                 history = self._closes[member]
                 start = history[-(lookback + 1)]
