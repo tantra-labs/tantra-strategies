@@ -2,7 +2,7 @@
 
 **Status**: open
 **Severity**: medium
-**Filed**: 2026-12-01 · **Plan**: [`0007`](../plans/0007-lump-sum-options-defined-risk-and-sip-swing-strategy-packs.md) (root `0024` Phase 3)
+**Filed**: 2026-12-01 · **Plan**: `0007` (implemented in `cccff4e`; see [plans index](../plans/README.md)) (root `0024` Phase 3)
 
 ## What's stubbed
 
