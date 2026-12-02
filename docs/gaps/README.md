@@ -16,7 +16,6 @@ the remaining future work is enumerated below.
 | # | Title | Plan |
 |---|-------|------|
 | [0009](0009-live-context-parity.md) | Wheel bridge/LiveContext break research-live parity: private simulator, no fill events, no cancel/resync | [0006](../plans/0006-design-review-2026-11.md) |
-| [0010](0010-order-request-idempotency-key.md) | `OrderRequest` has no client order id; `SIM-n` counters | [0006](../plans/0006-design-review-2026-11.md) |
 | [0012](0012-typed-validated-parameters.md) | `Parameter` untyped/unvalidated; unknown overrides and floats accepted | [0006](../plans/0006-design-review-2026-11.md) |
 | [0013](0013-sdk-library-import-cycle.md) | Import cycle between `tantra_strategies.sdk` and `tantra_library` | [0006](../plans/0006-design-review-2026-11.md) |
 | [0014](0014-library-provenance-and-licensing.md) | Library provenance and licence labelling (attribution, SPDX, NOTICE) | [0006](../plans/0006-design-review-2026-11.md) |
@@ -29,6 +28,7 @@ the remaining future work is enumerated below.
 
 | # | Title | Closed In |
 |---|-------|-----------|
+| 0010 | `OrderRequest` had no client order id; `SIM-n` counters — deterministic UUIDv5 `client_order_id` from `(strategy_id, instrument, ts, intent_seq)` on `OrderRequest`/`OrderEvent`, per-`(instrument, ts)` sequence, bounded `RecentOrderIds` making a resubmit a no-op in `SimulatedContext`/`LiveContext` (mismatched reuse raises), `SIM-{client_order_id}` sim ids; `algo_id` stays runtime-injected (`tests/sdk/test_client_order_ids.py`) | 2026-12-02 (`93cc923`) |
 | 0020 | `LiveContext` cash/portfolio baseline unwired; UC1–UC3 lacked catalog-step twins — `PortfolioPort` / `RuntimePortfolioPort` (`tantra.client.portfolio_summary`), `BasketWheelSdkBridge`, three `catalog_steps` twins + `registry.json` (wheel side tantra-ffi `e609f07`, runner tantra-examples `72f5248`). QVM factor-score fallback stays cited against tantra-data plan 0008 | 2026-12-01 (`4e54987`) |
 | 0011 | Duplicated sizing, percentile and IST helpers across strategies — `sdk/sizing.risk_per_trade_qty`, `sdk/clock` (`IST`/`to_ist`), shared `nearest_rank_percentile`; golden + `tantra.sizing.risk_budget` parity vector | 2026-12-01 (`7351573`) |
 | 0019 | Missing catalog strategy manifests for portfolio-aware ₹1L lump-sum, ₹10k defined-risk options, and ₹10k/mo SIP+swing rotation — SDK `on_cashflow`/`PortfolioBaseline` + three strategies and manifests (plan 0007); follow-up gap 0020 | 2026-12-01 (`cccff4e`) |
