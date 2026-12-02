@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Protocol, runtime_checkable
 
 from tantra_strategies.sdk.bar import Bar
+from tantra_strategies.sdk.idempotency import ClientOrderIdAllocator, RecentOrderIds
 from tantra_strategies.sdk.levels import LevelMap, OptionsSnapshot
 from tantra_strategies.sdk.order import (
     OrderEvent,
@@ -65,7 +66,11 @@ class SimulatedContext:
     arithmetic.
     """
 
-    def __init__(self, logger: logging.Logger | None = None) -> None:
+    def __init__(
+        self, logger: logging.Logger | None = None, *, strategy_id: str = "default"
+    ) -> None:
+        self._allocator = ClientOrderIdAllocator(strategy_id)
+        self._recent = RecentOrderIds()
         self._bars: dict[str, Bar] = {}
         self._prices: dict[str, Decimal] = {}
         self._positions: dict[str, Decimal] = {}
@@ -76,7 +81,6 @@ class SimulatedContext:
         self._outbox: list[OrderEvent] = []
         self._cash = Decimal(0)
         self._baseline = PortfolioBaseline()
-        self._counter = 0
         self._level_map: LevelMap | None = None
         self._options: dict[tuple[str, str | None], OptionsSnapshot] = {}
         self.events: list[OrderEvent] = []
@@ -86,12 +90,14 @@ class SimulatedContext:
 
     def feed(self, bar: Bar) -> None:
         """Deliver a new bar; resting orders are evaluated (see class docstring)."""
+        self._allocator.observe(bar.instrument, bar.ts)
         self._bars[bar.instrument] = bar
         self._prices[bar.instrument] = bar.close
         self._process_resting(bar.instrument, bar.open, bar.high, bar.low, bar.close)
 
     def feed_tick(self, tick: Tick) -> None:
         """Deliver a new tick; resting limit orders are evaluated at its price."""
+        self._allocator.observe(tick.instrument, tick.ts)
         self._prices[tick.instrument] = tick.last_price
         last = tick.last_price
         self._process_resting(tick.instrument, last, last, last, last)
@@ -152,8 +158,19 @@ class SimulatedContext:
         return snapshot
 
     def submit(self, request: OrderRequest) -> OrderEvent:
-        self._counter += 1
-        order_id = f"SIM-{self._counter:05d}"
+        request = self._allocator.assign(request)
+        cid = request.client_order_id
+        if cid is None:  # assign() always sets an id; guard survives python -O
+            raise RuntimeError("client order id allocation failed")
+        prior = self._recent.prior_event(request)
+        if prior is not None:
+            self.logger.debug("duplicate client_order_id %s ignored", cid)
+            return prior
+        event = self._submit_new(request, f"SIM-{cid}")
+        self._recent.remember(request, event)
+        return event
+
+    def _submit_new(self, request: OrderRequest, order_id: str) -> OrderEvent:
         self.orders.append(request)
         price = self.current_price(request.instrument)
 
@@ -195,6 +212,7 @@ class SimulatedContext:
             quantity=request.quantity,
             filled_quantity=Decimal(0),
             price=None,
+            client_order_id=request.client_order_id,
         )
         self.events.append(event)
         return event
@@ -310,6 +328,7 @@ class SimulatedContext:
             quantity=request.quantity,
             filled_quantity=Decimal(0),
             price=None,
+            client_order_id=request.client_order_id,
         )
         self.events.append(event)
         return event
@@ -336,6 +355,7 @@ class SimulatedContext:
             quantity=request.quantity,
             filled_quantity=request.quantity,
             price=price,
+            client_order_id=request.client_order_id,
         )
         self.events.append(event)
         return event
