@@ -1,17 +1,20 @@
 # 0009 — Wheel bridge and LiveContext break research/live parity (private simulator, no fill events, no cancel/resync)
 
-**Status**: open
+**Status**: open (narrowed 2026-12-03)
 **Filed**: 2026-11-23 — workspace design review (root plan 0021) · **Kind**: design-flaw · **Severity**: high
 **Plan**: [0006](../plans/0006-design-review-2026-11.md)
 
+## Done (`c81cdba`, root gap 0013)
+
+- `LiveContext` handles PARTIAL fills, dispatches late order events (`drain_events` / `poll_events`), and gained `cancel` / `open_orders` / `resync` through optional gateway protocols.
+- Wheel bridges refuse to start unless `advisory=True`.
+
 ## What's stubbed or hardcoded
 
-- `tantra_strategies/sdk/wheel_bridge.py:84,97` builds a private `SimulatedContext()`; `:103` injects it via `strategy._context = self._sim`.
-- `wheel_bridge.py:131-132` feeds the bar to the sim and drains its fills (`self._sim._drain_outbox()`, a private member) into `on_order_event`. The strategy sees simulated fills at bar close or intrabar, never broker fills.
-- `wheel_bridge.py:140-148` `reconcile()` sends only `host.buy/sell(delta)` for the position difference. STOP_MARKET and OCO bracket legs (closed gap 0008) stay inside the sim and never exist at the broker or risk gate. Host-side rejections, partial fills and slippage never reach the strategy.
-- `tantra_strategies/sdk/live.py:104-110` `LiveContext.run` never dispatches `on_order_event` (unlike `tantra_strategies/sdk/context.py:180,192`).
-- `tantra_strategies/sdk/live.py:91-100` updates `_positions` only on a synchronous `COMPLETE` event; PARTIAL or OPEN events never change the position.
-- `LiveContext` has no `cancel` and no `_drain_outbox`, while `SimulatedContext` has both (`tantra_strategies/sdk/context.py:272,297`). `StrategyContext` (`context.py:30-42`) lacks `cancel` and `open_orders`.
+- Resting stops (`submit_stop` / `replace`) do not exist at the broker; stop legs still live inside the Python simulator.
+- No gateway implements `cancel` / `open_orders` / `positions` / `drain_events` (provider side: `tantra-runtime/docs/gaps/0055-live-order-gateway-for-python-strategies.md`).
+- Fills are not host-driven, so `advisory` cannot be dropped.
+- `WheelSdkBridge` still builds a private `SimulatedContext` simulator.
 
 ## Why
 
@@ -19,10 +22,10 @@ A bracketed strategy (Elephant Edge, ORB-15, Predictive Range) has its stop eval
 
 ## How to close it
 
-1. Make `StrategyContext` event-driven: the host/gateway returns an ack and delivers fills asynchronously; `LiveContext` dispatches `on_order_event` from them and handles PARTIAL fills.
-2. Add `submit_stop` / `cancel` / `replace` and `open_orders` to the context protocol and to `WheelHost`, so resting stops go to the exchange or the paper engine.
-3. Extend `ExecutionGateway` with `positions()` and `open_orders()` snapshots used for resync in `on_start` and after reconnect.
-4. Delete the private-sim path in `WheelSdkBridge`, or restrict it to an explicitly flagged "advisory" mode.
+1. Add `submit_stop` / `replace` to the context protocol and `WheelHost` so resting stops go to the exchange or paper engine.
+2. Implement a real gateway (cancel / open_orders / positions / drain_events) in `tantra-runtime` / `tantra-ffi` (runtime gap 0055).
+3. Deliver fills from the host so `advisory` can be dropped.
+4. Delete the private simulator in `WheelSdkBridge`.
 
 **Verification**: parity test in `tests/integration/` running one bar fixture through `SimulatedContext` and through the `tantra-exec-paper` backed host, comparing the order/fill trace as a golden vector; contract tests running one suite against `SimulatedContext` and `LiveContext` with a fake gateway; `ruff check .`, `mypy --strict`, `pytest -q tests/`.
 
