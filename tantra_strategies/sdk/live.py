@@ -44,6 +44,44 @@ class ExecutionGateway(Protocol):
     def submit(self, request: OrderRequest) -> OrderEvent: ...
 
 
+@runtime_checkable
+class CancellableGateway(Protocol):
+    """Optional gateway capability: cancel a resting order (tantra-strategies gap 0009)."""
+
+    def cancel(self, order_id: str) -> OrderEvent: ...
+
+
+@runtime_checkable
+class OpenOrdersGateway(Protocol):
+    """Optional gateway capability: list the host's open orders (gap 0009)."""
+
+    def open_orders(self) -> list[OrderRequest]: ...
+
+
+@runtime_checkable
+class PositionsGateway(Protocol):
+    """Optional gateway capability: authoritative position snapshot (gap 0009)."""
+
+    def positions(self) -> dict[str, Decimal]: ...
+
+
+@runtime_checkable
+class EventSourceGateway(Protocol):
+    """Optional gateway capability: drain asynchronous broker events (late fills, gap 0009)."""
+
+    def drain_events(self) -> list[OrderEvent]: ...
+
+
+class CancelUnsupported(RuntimeError):
+    """The gateway cannot cancel / list orders.
+
+    Resting-order cancel needs gateway cancel; tantra-strategies gap 0009.
+    """
+
+
+_FILLING = (OrderStatus.COMPLETE, OrderStatus.PARTIALLY_FILLED)
+
+
 class LiveContext:
     """Feed + gateway backed execution context for live / paper trading.
 
@@ -68,6 +106,9 @@ class LiveContext:
         self._portfolio = portfolio
         self._prices: dict[str, Decimal] = {}
         self._positions: dict[str, Decimal] = {}
+        self._filled: dict[str, Decimal] = {}
+        self._seen: set[tuple[str, OrderStatus, Decimal]] = set()
+        self._pending: list[OrderEvent] = []
         self.events: list[OrderEvent] = []
         self.orders: list[OrderRequest] = []
         self.logger = logger or logging.getLogger("tantra.live")
@@ -132,29 +173,92 @@ class LiveContext:
             event = dataclasses.replace(event, client_order_id=cid)
         self._recent.remember(request, event)
         self.events.append(event)
-        if event.status is OrderStatus.COMPLETE and event.filled_quantity > 0:
-            signed = (
-                event.filled_quantity if event.side is OrderSide.BUY else -event.filled_quantity
-            )
-            self._positions[event.instrument] = (
-                self._positions.get(event.instrument, Decimal(0)) + signed
-            )
+        # ``Strategy.submit`` already delivers this event to ``on_order_event``; do not queue it.
+        self._ingest(event, queue=False)
         return event
+
+    def _ingest(self, event: OrderEvent, *, queue: bool = True) -> bool:
+        """Apply an event's incremental fill and queue it for dispatch; False if duplicate."""
+        key_id = event.client_order_id or event.order_id
+        key = (key_id, event.status, event.filled_quantity)
+        if key in self._seen:
+            return False
+        self._seen.add(key)
+        if event.status in _FILLING:
+            delta = event.filled_quantity - self._filled.get(key_id, Decimal(0))
+            if delta > 0:
+                self._filled[key_id] = event.filled_quantity
+                signed = delta if event.side is OrderSide.BUY else -delta
+                self._positions[event.instrument] = (
+                    self._positions.get(event.instrument, Decimal(0)) + signed
+                )
+        if queue:
+            self._pending.append(event)
+        return True
+
+    def poll_events(self) -> list[OrderEvent]:
+        """Drain late gateway events (when supported), apply them, return the new ones."""
+        if isinstance(self._gateway, EventSourceGateway):
+            for event in self._gateway.drain_events():
+                if self._ingest(event):
+                    self.events.append(event)
+        return self._take_pending()
+
+    def _take_pending(self) -> list[OrderEvent]:
+        pending, self._pending = self._pending, []
+        return pending
+
+    def _dispatch(self, strategy: object) -> None:
+        events = self.poll_events()
+        handler = getattr(strategy, "on_order_event", None)
+        if handler is not None:
+            for event in events:
+                handler(event)
+
+    def cancel(self, order_id: str) -> OrderEvent:
+        """Cancel a resting order via the gateway; optional capability (gap 0009)."""
+        if not isinstance(self._gateway, CancellableGateway):
+            raise CancelUnsupported(
+                "resting-order cancel needs gateway cancel; tantra-strategies gap 0009"
+            )
+        event = self._gateway.cancel(order_id)
+        self.events.append(event)
+        self._ingest(event)
+        return event
+
+    def open_orders(self) -> list[OrderRequest]:
+        if not isinstance(self._gateway, OpenOrdersGateway):
+            raise CancelUnsupported(
+                "open-order view needs gateway open_orders; tantra-strategies gap 0009"
+            )
+        return self._gateway.open_orders()
+
+    def resync(self) -> None:
+        """Adopt the gateway's position snapshot when supported (no-op otherwise)."""
+        if isinstance(self._gateway, PositionsGateway):
+            self._positions = dict(self._gateway.positions())
+            self.logger.info("resync adopted %d gateway positions", len(self._positions))
 
     def run(self, strategy: object, bars: list[Bar]) -> None:
         """Drive a strategy through a bar sequence via the live feed."""
         strategy._context = self  # type: ignore[attr-defined]
+        self.resync()
         strategy.on_start()  # type: ignore[attr-defined]
         for bar in bars:
             self.feed_bar(bar)
+            self._dispatch(strategy)
             strategy.on_bar(bar)  # type: ignore[attr-defined]
+        self._dispatch(strategy)
         strategy.on_stop()  # type: ignore[attr-defined]
 
     def run_ticks(self, strategy: object, ticks: list[Tick]) -> None:
         """Drive a strategy through a tick sequence via the live feed."""
         strategy._context = self  # type: ignore[attr-defined]
+        self.resync()
         strategy.on_start()  # type: ignore[attr-defined]
         for tick in ticks:
             self.feed_tick(tick)
+            self._dispatch(strategy)
             strategy.on_tick(tick)  # type: ignore[attr-defined]
+        self._dispatch(strategy)
         strategy.on_stop()  # type: ignore[attr-defined]

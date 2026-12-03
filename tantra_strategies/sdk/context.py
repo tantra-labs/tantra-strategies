@@ -36,6 +36,10 @@ class StrategyContext(Protocol):
     Level-map and options-context surfaces degrade honestly: sim contexts are
     seedable; live contexts raise ``LevelsUnavailable`` / ``OptionsUnavailable``
     when no feed is wired.
+
+    ``cancel`` / ``open_orders`` are optional capabilities, not part of this
+    Protocol: ``SimulatedContext`` has ``cancel``; ``LiveContext`` raises
+    ``CancelUnsupported`` unless its gateway supports them (gap 0009).
     """
 
     def submit(self, request: OrderRequest) -> OrderEvent: ...

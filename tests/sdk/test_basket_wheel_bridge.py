@@ -103,7 +103,7 @@ def _flow() -> Any:
 
 
 def _primed() -> tuple[BasketWheelSdkBridge, FakeHost]:
-    bridge, host = BasketWheelSdkBridge(Basket), FakeHost(ctx=_Ctx())
+    bridge, host = BasketWheelSdkBridge(Basket, advisory=True), FakeHost(ctx=_Ctx())
     bridge.on_wheel_bar(host, _bar(0, "AAA"))
     bridge.on_wheel_bar(host, _bar(0, "BBB"))
     return bridge, host
@@ -136,7 +136,7 @@ def test_cash_and_baseline_are_seeded_from_host_ctx() -> None:
         default_sector_cap=None,
     )
     host = FakeHost(ctx=_Ctx(cash=Decimal(7_000), baseline=baseline))
-    bridge = BasketWheelSdkBridge(Basket)
+    bridge = BasketWheelSdkBridge(Basket, advisory=True)
     bridge.on_wheel_bar(host, _bar(0, "AAA"))
     strategy = bridge.sdk_strategy
     assert isinstance(strategy, Basket)
@@ -148,7 +148,7 @@ def test_cash_and_baseline_are_seeded_from_host_ctx() -> None:
 def test_cashflow_before_any_bar_is_not_double_credited() -> None:
     # The runner credits the host ledger before on_cashflow, so the host already holds it.
     host = FakeHost(ctx=_Ctx(cash=Decimal(10_000)))
-    bridge = BasketWheelSdkBridge(Basket)
+    bridge = BasketWheelSdkBridge(Basket, advisory=True)
     bridge.on_wheel_cashflow(host, _flow())
     strategy = bridge.sdk_strategy
     assert strategy is not None
@@ -169,4 +169,4 @@ def test_non_inr_host_cash_is_refused() -> None:
     host = FakeHost(ctx=_Ctx())
     host.ctx.cash = lambda: SimpleNamespace(amount=Decimal(1), currency="USD")  # type: ignore[method-assign]
     with pytest.raises(ValueError, match="INR only"):
-        BasketWheelSdkBridge(Basket).start(host)
+        BasketWheelSdkBridge(Basket, advisory=True).start(host)

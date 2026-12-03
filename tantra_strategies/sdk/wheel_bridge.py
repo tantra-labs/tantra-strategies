@@ -7,6 +7,11 @@ Resting orders (e.g. OCO bracket legs) are therefore never forwarded until they
 fill, a fill that arrives while the host is ``busy`` is retried on the next bar
 instead of being lost, and an SDK exit can never open an unintended host short.
 
+ADVISORY ONLY (tantra-strategies gap 0009): fills, stops, bracket legs and
+rejections are simulated by the private simulator, not the host's, so
+host-side rejections, partial fills and slippage never reach the strategy.
+Bridges refuse to start unless constructed with ``advisory=True``.
+
 This module deliberately does not import the ``tantra`` wheel; the wheel side is
 typed structurally with :class:`typing.Protocol`.
 """
@@ -14,6 +19,7 @@ typed structurally with :class:`typing.Protocol`.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from collections.abc import Callable
 from decimal import Decimal
 from typing import Any, Protocol, cast
@@ -23,6 +29,22 @@ from tantra_strategies.sdk.context import SimulatedContext
 from tantra_strategies.sdk.portfolio import CashFlowEvent, PortfolioBaseline
 from tantra_strategies.sdk.scene import OverlayScene
 from tantra_strategies.sdk.strategy import Strategy
+
+_log = logging.getLogger("tantra.wheel_bridge")
+
+
+class AdvisoryBridgeRefused(RuntimeError):
+    """Raised when a wheel bridge starts without acknowledging it is advisory-only."""
+
+
+def _check_advisory(advisory: bool) -> None:
+    if not advisory:
+        raise AdvisoryBridgeRefused(
+            "the wheel bridge runs the strategy on a private simulator — fills, stops and "
+            "rejections are simulated, not the host's; pass advisory=True to acknowledge "
+            "(tantra-strategies gap 0009)"
+        )
+    _log.warning("wheel bridge is advisory-only: fills are simulated, not host-driven (gap 0009)")
 
 
 class WheelInstrument(Protocol):
@@ -77,7 +99,9 @@ class WheelSdkBridge:
         symbol: str,
         exchange: str,
         empty_scene_id: str,
+        advisory: bool = False,
     ) -> None:
+        self._advisory = advisory
         self._factory = factory
         self._config_symbol = symbol
         self._instrument = _as_sdk_instrument(symbol, exchange)
@@ -95,6 +119,7 @@ class WheelSdkBridge:
         return self._instrument
 
     def start(self) -> None:
+        _check_advisory(self._advisory)
         self._sim = SimulatedContext()
         self._bars_seen = 0
         self._build()
@@ -180,7 +205,8 @@ class BasketWheelSdkBridge:
     retries the remaining delta on later bars.
     """
 
-    def __init__(self, factory: Callable[[], Strategy]) -> None:
+    def __init__(self, factory: Callable[[], Strategy], *, advisory: bool = False) -> None:
+        self._advisory = advisory
         self._factory = factory
         self._sim = SimulatedContext()
         self._strategy: Strategy | None = None
@@ -191,6 +217,7 @@ class BasketWheelSdkBridge:
         return self._strategy
 
     def start(self, host: Any) -> None:
+        _check_advisory(self._advisory)
         self._sim = SimulatedContext()
         self._iids = {}
         ctx = getattr(host, "ctx", None)

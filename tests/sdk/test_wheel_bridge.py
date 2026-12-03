@@ -89,7 +89,11 @@ def _bar(i: int, price: float = 100.0, iid: FakeIid | None = None) -> FakeBar:
 
 def _bridge() -> WheelSdkBridge:
     return WheelSdkBridge(
-        Scripted, symbol="NSE:ABC", exchange="NSE", empty_scene_id="scripted-empty"
+        Scripted,
+        symbol="NSE:ABC",
+        exchange="NSE",
+        empty_scene_id="scripted-empty",
+        advisory=True,
     )
 
 
