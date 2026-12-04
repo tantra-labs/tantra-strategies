@@ -23,6 +23,7 @@ the remaining future work is enumerated below.
 | [0016](0016-package-data-and-py-typed.md) | Manifests/catalog not packaged; no `py.typed` | [0006](../plans/0006-design-review-2026-11.md) |
 | [0017](0017-dependency-pins-and-wheel-contract.md) | Dependency pins and wheel version contract | [0006](../plans/0006-design-review-2026-11.md) |
 | [0018](0018-simulated-context-fill-model.md) | `SimulatedContext` fills at close without tick rounding, fees or slippage | [0006](../plans/0006-design-review-2026-11.md) |
+| [0021](0021-equal-weight-lot-sip-parity-and-catalog-manifest.md) | `EqualWeightLotSip` lacks `ignore_unaffordable`, calendar period cadences (`1w/2w/3w/1m/2m/3m`), `no_of_sip`/`rebalance_after_sip`, and a runnable `catalog_steps/portfolio/alpha30_equal_weight_lot_sip` manifest | consumer: `tantra-runtime` 0056, `tantra-ui-web` 0093 |
 
 ## Closed Gaps
 
