@@ -62,7 +62,10 @@ def _twin(module_dir: str, cls_name: str, params: dict[str, Any]) -> Any:
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return getattr(module, cls_name)(SimpleNamespace(params=params))
+    step = getattr(module, cls_name)(SimpleNamespace(params=params))
+    # tests explicitly acknowledge the bridge is advisory (private simulator; gap 0009)
+    step._bridge._advisory = True
+    return step
 
 
 def test_uc1_qvm_lumpsum_buys_within_capital() -> None:

@@ -189,6 +189,7 @@ def test_elephant_edge_v3_submits_intents_and_emits_scene_via_wheel_ledger() -> 
 
     loaded = _load_named("elephant_edge_v3")
     strategy = loaded.instantiate()
+    strategy._bridge._advisory = True  # tests acknowledge advisory-only bridge (gap 0009)
     ctx = LedgerContext(cash=Money.from_major(1_000_000, Currency.INR))
     strategy.bind(ctx)
     strategy.on_start()
@@ -295,6 +296,7 @@ def _pr_wheel_run(name: str, params: dict[str, object], closes: list[Decimal]) -
 
     loaded = _load_named(name)
     strategy = loaded.instantiate()
+    strategy._bridge._advisory = True  # tests acknowledge advisory-only bridge (gap 0009)
     for key, value in params.items():
         setattr(strategy, key, value)
     ctx = LedgerContext(cash=Money.from_major(1_000_000, Currency.INR))
@@ -381,6 +383,7 @@ def test_pr_trend_pullback_enters_and_exits_through_the_wheel_engine() -> None:
     from tantra_examples.backtest import run_portfolio_backtest
 
     strategy = _load_named("pr_trend_pullback").instantiate()
+    strategy._bridge._advisory = True  # tests acknowledge advisory-only bridge (gap 0009)
     strategy.length, strategy.factor = 20, "1"
     day = dt.date(2026, 5, 4)
     run = run_portfolio_backtest(
