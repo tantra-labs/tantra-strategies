@@ -90,7 +90,8 @@ class EqualWeightLotSip(Strategy):
 
     1. Sum current closes of priced basket members (``basket_unit_cost``).
     2. Compute dynamic SIP installment ``lots * basket_unit_cost`` and inject it
-       into the cash pool (up to ``max_sips`` installments when ``max_sips > 0``).
+       into the cash pool (after Day 0 when ``initial_capital > 0``, up to
+       ``max_sips`` installments when ``max_sips > 0``).
     3. Compute ``total_equity / len(members)`` and rebalance all holdings in whole
        shares (sells before buys, skipping unaffordable stocks where
        ``target_per_stock < price``, optionally sweeping residual cash).
@@ -159,11 +160,9 @@ class EqualWeightLotSip(Strategy):
         priced = {m: self._closes[m] for m in self._members if m in self._closes}
         held = {m: self.position(m) for m in priced}
         sip_cap = int(self.max_sips)
-        active_lots = (
-            Decimal(0)
-            if (sip_cap > 0 and len(self.contributions) >= sip_cap)
-            else Decimal(str(self.lots))
-        )
+        day0_corpus_only = len(self.rebalance_plans) == 0 and Decimal(str(self.initial_capital)) > 0
+        sip_capped = sip_cap > 0 and len(self.contributions) >= sip_cap
+        active_lots = Decimal(0) if (day0_corpus_only or sip_capped) else Decimal(str(self.lots))
         plan = rebalance_equal_weight_lot_pool(
             prices=priced,
             held_quantities=held,

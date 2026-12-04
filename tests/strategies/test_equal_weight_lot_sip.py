@@ -139,3 +139,25 @@ def test_max_sips_caps_inflows_while_continuing_cashless_rebalance() -> None:
     assert len(strategy.rebalance_plans) == 2
     assert strategy.rebalance_plans[1].sip_budget == Decimal(0)
     assert any(o.instrument == "NSE:AAA" and o.side is OrderSide.SELL for o in ctx.orders)
+
+
+def test_initial_capital_deploys_on_day0_before_first_sip() -> None:
+    closes = [
+        [Decimal("100"), Decimal("100"), Decimal("100")],
+        [Decimal("100"), Decimal("100"), Decimal("100")],
+    ]
+    bars = basket_bars(MEMBERS, closes)
+    ctx = SimulatedContext()
+    strategy = EqualWeightLotSip(
+        instruments=", ".join(MEMBERS),
+        lots=2,
+        rebalance_period=1,
+        initial_capital=3000,
+        sweep_residual=0,
+    )
+    strategy.run(ctx, bars)
+
+    assert len(strategy.rebalance_plans) == 2
+    assert strategy.rebalance_plans[0].sip_budget == Decimal(0)
+    assert len(strategy.contributions) == 1
+    assert strategy.contributions[0][1] == Decimal("600")
