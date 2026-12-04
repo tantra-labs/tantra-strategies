@@ -6,7 +6,7 @@ from tantra_strategies.strategies.arbitrage import CashFuturesArbitrage
 from tantra_strategies.strategies.composite_signal import CompositeSignalStrategy
 from tantra_strategies.strategies.defined_risk_spread import DefinedRiskVerticalSpread
 from tantra_strategies.strategies.elephant_edge import ElephantEdgeStrategy
-from tantra_strategies.strategies.equal_weight import EqualWeight
+from tantra_strategies.strategies.equal_weight import EqualWeight, EqualWeightLotSip
 from tantra_strategies.strategies.execution import TWAPSlicer, VWAPSlicer
 from tantra_strategies.strategies.market_making import MarketMakingStrategy
 from tantra_strategies.strategies.mean_reversion import BollingerMeanReversion
@@ -32,6 +32,7 @@ __all__ = [
     "DefinedRiskVerticalSpread",
     "ElephantEdgeStrategy",
     "EqualWeight",
+    "EqualWeightLotSip",
     "FixedFractional",
     "MarketMakingStrategy",
     "MonthlySipSwingCoreSatellite",

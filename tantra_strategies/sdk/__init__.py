@@ -88,6 +88,13 @@ from tantra_strategies.sdk.scene import (
     TradeConnectorSpec,
     ZoneBandSpec,
 )
+from tantra_strategies.sdk.sizing import (
+    EqualWeightLotPlan,
+    EqualWeightRebalancePlan,
+    equal_weight_lot_sip_plan,
+    rebalance_equal_weight_lot_pool,
+    risk_per_trade_qty,
+)
 from tantra_strategies.sdk.stop_protection import StopProtection, StopUpdate, TrailMode
 from tantra_strategies.sdk.strategy import Strategy
 from tantra_strategies.sdk.tick import Tick
@@ -109,6 +116,8 @@ __all__ = [
     "ChartPointSpec",
     "ElephantZonesExtractor",
     "EntryTriggerMode",
+    "EqualWeightLotPlan",
+    "EqualWeightRebalancePlan",
     "ExecutionGateway",
     "HedgeLegPlan",
     "HedgeLegSide",
@@ -177,4 +186,7 @@ __all__ = [
     "ZoneExtractionContext",
     "ZoneExtractor",
     "cashflow_events_from_schedule",
+    "equal_weight_lot_sip_plan",
+    "rebalance_equal_weight_lot_pool",
+    "risk_per_trade_qty",
 ]

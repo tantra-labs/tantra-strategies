@@ -30,6 +30,8 @@ from tantra_strategies.sdk import (
     ChartPointSpec,
     ElephantZonesExtractor,
     EntryTriggerMode,
+    EqualWeightLotPlan,
+    EqualWeightRebalancePlan,
     ExecutionGateway,
     HedgeLegPlan,
     HedgeLegSide,
@@ -90,12 +92,14 @@ from tantra_strategies.sdk import (
     ZoneBandSpec,
     ZoneExtractionContext,
     ZoneExtractor,
+    equal_weight_lot_sip_plan,
+    rebalance_equal_weight_lot_pool,
 )
 from tantra_strategies.strategies.alpha30 import Alpha30Factor
 from tantra_strategies.strategies.arbitrage import CashFuturesArbitrage
 from tantra_strategies.strategies.composite_signal import CompositeSignalStrategy
 from tantra_strategies.strategies.elephant_edge import ElephantEdgeStrategy
-from tantra_strategies.strategies.equal_weight import EqualWeight
+from tantra_strategies.strategies.equal_weight import EqualWeight, EqualWeightLotSip
 from tantra_strategies.strategies.execution import TWAPSlicer, VWAPSlicer
 from tantra_strategies.strategies.market_making import MarketMakingStrategy
 from tantra_strategies.strategies.mean_reversion import BollingerMeanReversion
@@ -125,6 +129,9 @@ __all__ = [
     "ElephantZonesExtractor",
     "EntryTriggerMode",
     "EqualWeight",
+    "EqualWeightLotPlan",
+    "EqualWeightLotSip",
+    "EqualWeightRebalancePlan",
     "ExecutionGateway",
     "FixedFractional",
     "HedgeLegPlan",
@@ -202,6 +209,8 @@ __all__ = [
     "ZoneExtractionContext",
     "ZoneExtractor",
     "__version__",
+    "equal_weight_lot_sip_plan",
     "optimize_allocations",
+    "rebalance_equal_weight_lot_pool",
     "run_basket",
 ]
