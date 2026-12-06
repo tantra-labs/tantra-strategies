@@ -681,6 +681,303 @@ def replay_batch2(
     return vals
 
 
+# --- Batch-3 "no Rust twin" references (gap 0016): mirror the tantra-ffi wheel math, plain Decimal. ---
+
+
+def _ma_ref(kind: str, n: int) -> Any:
+    return {"sma": SMA, "ema": EmaSmaRef, "rma": RMA}[kind](n)
+
+
+class StochRsiRef:
+    """Stochastic of Wilder RSI over stoch_length; K = SMA(raw, k), D = SMA(K, d); flat window 0."""
+
+    def __init__(self, rl: int, sl: int, ks: int, ds: int) -> None:
+        self.rsi, self.sl, self.w = RSI(rl), sl, []
+        self.k, self.d = SMA(ks), SMA(ds)
+
+    def update(self, c: Decimal) -> dict[str, str] | None:
+        r = self.rsi.update(c)
+        if r is None:
+            return None
+        self.w = (self.w + [r])[-self.sl :]
+        if len(self.w) < self.sl:
+            return None
+        hi, lo = max(self.w), min(self.w)
+        k = self.k.update(Decimal(100) * (r - lo) / (hi - lo) if hi != lo else Decimal(0))
+        d = self.d.update(k) if k is not None else None
+        return None if k is None or d is None else {"k": _s(k), "d": _s(d)}
+
+
+class ConnorsRef:
+    """mean(RSI(close), RSI(up/down streak), PercentRank(1-bar ROC over rank_length))."""
+
+    def __init__(self, rl: int, sl: int, rank: int) -> None:
+        self.rsi, self.srsi, self.rank = RSI(rl), RSI(sl), rank
+        self.prev: Decimal | None = None
+        self.streak = 0
+        self.rocs: list[Decimal] = []
+
+    def update(self, c: Decimal) -> Decimal | None:
+        r = self.rsi.update(c)
+        prev, self.prev = self.prev, c
+        if prev is None:
+            return None
+        if c > prev:
+            self.streak = self.streak + 1 if self.streak > 0 else 1
+        elif c < prev:
+            self.streak = self.streak - 1 if self.streak < 0 else -1
+        else:
+            self.streak = 0
+        sr = self.srsi.update(Decimal(self.streak))
+        roc = Decimal(100) * (c - prev) / prev if prev != 0 else Decimal(0)
+        rank = None
+        if len(self.rocs) == self.rank:
+            rank = Decimal(100) * sum(1 for v in self.rocs if v <= roc) / self.rank
+        self.rocs = (self.rocs + [roc])[-self.rank :]
+        return None if r is None or sr is None or rank is None else (r + sr + rank) / 3
+
+
+class TsiRef:
+    """100 * EMA_s(EMA_l(dx)) / EMA_s(EMA_l(|dx|)) (SMA-seeded EMAs); 0 on a zero denominator."""
+
+    def __init__(self, long: int, short: int, sig: int) -> None:
+        self.prev: Decimal | None = None
+        self.n1, self.n2 = EmaSmaRef(long), EmaSmaRef(short)
+        self.d1, self.d2 = EmaSmaRef(long), EmaSmaRef(short)
+        self.sig = EmaSmaRef(sig)
+
+    def update(self, c: Decimal) -> dict[str, str] | None:
+        prev, self.prev = self.prev, c
+        if prev is None:
+            return None
+        dx = c - prev
+        n, d = self.n1.update(dx), self.d1.update(abs(dx))
+        if n is None or d is None:
+            return None
+        n2, d2 = self.n2.update(n), self.d2.update(d)
+        if n2 is None or d2 is None:
+            return None
+        t = Decimal(100) * n2 / d2 if d2 != 0 else Decimal(0)
+        s = self.sig.update(t)
+        return None if s is None else {"tsi": _s(t), "signal": _s(s)}
+
+
+class KdjRef:
+    """RSV over fastk bars (0 on a flat window); K = MA(RSV), D = MA(K), J = 3K - 2D."""
+
+    def __init__(self, fastk: int, slowk: int, slowd: int, kma: str, dma: str) -> None:
+        self.n, self.h, self.lo = fastk, [], []
+        self.k, self.d = _ma_ref(kma, slowk), _ma_ref(dma, slowd)
+
+    def update(self, b: list[Decimal]) -> dict[str, str] | None:
+        self.h = (self.h + [b[1]])[-self.n :]
+        self.lo = (self.lo + [b[2]])[-self.n :]
+        if len(self.h) < self.n:
+            return None
+        hh, ll = max(self.h), min(self.lo)
+        k = self.k.update((b[3] - ll) / (hh - ll) * Decimal(100) if hh != ll else Decimal(0))
+        d = self.d.update(k) if k is not None else None
+        if k is None or d is None:
+            return None
+        return {"k": _s(k), "d": _s(d), "j": _s(3 * k - 2 * d)}
+
+
+class CoppockRef:
+    """WMA(ROC(long) + ROC(short), wma_length), ROC in percent."""
+
+    def __init__(self, wma: int, long: int, short: int) -> None:
+        self.a, self.b, self.w = RocRef(long), RocRef(short), WmaRef(wma)
+
+    def update(self, c: Decimal) -> Decimal | None:
+        a, b = self.a.update(c), self.b.update(c)
+        return None if a is None or b is None else self.w.update(a + b)
+
+
+def _swma(w: list[Decimal]) -> Decimal:
+    return (w[0] + 2 * w[1] + 2 * w[2] + w[3]) / 6
+
+
+class RvgiRef:
+    """SMA(SWMA(close - open), n) / SMA(SWMA(high - low), n); signal = SWMA(rvgi); 0 on zero den."""
+
+    def __init__(self, n: int) -> None:
+        self.co, self.hl, self.r = [], [], []
+        self.num, self.den = SMA(n), SMA(n)
+
+    def update(self, b: list[Decimal]) -> dict[str, str] | None:
+        self.co = (self.co + [b[3] - b[0]])[-4:]
+        self.hl = (self.hl + [b[1] - b[2]])[-4:]
+        if len(self.co) < 4:
+            return None
+        n, d = self.num.update(_swma(self.co)), self.den.update(_swma(self.hl))
+        if n is None or d is None:
+            return None
+        self.r = (self.r + [n / d if d != 0 else Decimal(0)])[-4:]
+        if len(self.r) < 4:
+            return None
+        return {"rvgi": _s(self.r[-1]), "signal": _s(_swma(self.r))}
+
+
+class ChandeKrollRef:
+    """long = max over q of (HH(p) - x ATR(p)); short = min over q of (LL(p) + x ATR(p))."""
+
+    def __init__(self, p: int, x: Decimal, q: int) -> None:
+        self.p, self.x, self.q, self.atr = p, x, q, ATR(p)
+        self.h, self.lo, self.hs, self.ls = [], [], [], []
+
+    def update(self, b: list[Decimal]) -> dict[str, str] | None:
+        self.h = (self.h + [b[1]])[-self.p :]
+        self.lo = (self.lo + [b[2]])[-self.p :]
+        a = self.atr.update(make_bar(b))
+        if a is None:
+            return None
+        self.hs = (self.hs + [max(self.h) - self.x * a])[-self.q :]
+        self.ls = (self.ls + [min(self.lo) + self.x * a])[-self.q :]
+        if len(self.hs) < self.q:
+            return None
+        return {"long_stop": _s(max(self.hs)), "short_stop": _s(min(self.ls))}
+
+
+class AdLineRef:
+    """Cumulative advances - declines."""
+
+    def __init__(self) -> None:
+        self.t = Decimal(0)
+
+    def update(self, adv: Decimal, dec: Decimal) -> Decimal:
+        self.t += adv - dec
+        return self.t
+
+
+class McClellanRef:
+    """EMA(fast) - EMA(slow) of net advances, both seeded with the first value (0 on bar 1)."""
+
+    def __init__(self, fast: int, slow: int) -> None:
+        self.f, self.s = EMA(fast), EMA(slow)
+
+    def update(self, adv: Decimal, dec: Decimal) -> Decimal:
+        f, s = self.f.update(adv - dec), self.s.update(adv - dec)
+        return f - s if f is not None and s is not None else Decimal(0)
+
+
+class TrinRef:
+    """(advances / declines) / (adv_volume / dec_volume); neutral 1 if any denominator part <= 0."""
+
+    def update(self, adv: Decimal, dec: Decimal, av: Decimal, dv: Decimal) -> Decimal:
+        if dec <= 0 or av <= 0 or dv <= 0:
+            return Decimal(1)
+        return (adv / dec) / (av / dv)
+
+
+class UdvrRef:
+    """adv_volume / dec_volume; neutral 1 when dec_volume <= 0."""
+
+    def update(self, av: Decimal, dv: Decimal) -> Decimal:
+        return av / dv if dv > 0 else Decimal(1)
+
+
+class PcrRef:
+    """SMA(smoothing) of put / call volume; a bar with call volume <= 0 counts as 1."""
+
+    def __init__(self, n: int) -> None:
+        self.sma = SMA(n)
+
+    def update(self, put: Decimal, call: Decimal) -> Decimal | None:
+        return self.sma.update(put / call if call > 0 else Decimal(1))
+
+
+def _breadth(cname: str, n: int) -> dict[str, list[Decimal]]:
+    """Deterministic breadth series; flat_gap_jump carries a zero declines/volume/call stretch."""
+    out = {
+        "advances": [Decimal(100 + (i * 37) % 53) for i in range(n)],
+        "declines": [Decimal(80 + (i * 29) % 61) for i in range(n)],
+        "adv_volume": [Decimal(1_000_000 + ((i * 41) % 17) * 50_000) for i in range(n)],
+        "dec_volume": [Decimal(900_000 + ((i * 23) % 19) * 40_000) for i in range(n)],
+        "put_volume": [Decimal(5000 + ((i * 31) % 23) * 120) for i in range(n)],
+        "call_volume": [Decimal(6000 + ((i * 17) % 29) * 100) for i in range(n)],
+    }
+    if cname == "flat_gap_jump":
+        for i in range(10, 22):
+            out["declines"][i] = Decimal(0)
+            out["dec_volume"][i] = Decimal(0)
+            out["call_volume"][i] = Decimal(0)
+    return out
+
+
+def _batch3() -> list[tuple[str, dict[str, Any], Any]]:
+    kdj = {"fastk": 9, "slowk": 3, "slowd": 3}
+    return [
+        (
+            "StochRsi",
+            {"rsi_length": 14, "stoch_length": 14, "k_smooth": 3, "d_smooth": 3},
+            lambda: StochRsiRef(14, 14, 3, 3),
+        ),
+        (
+            "ConnorsRsi",
+            {"rsi_length": 3, "streak_length": 2, "rank_length": 20},
+            lambda: ConnorsRef(3, 2, 20),
+        ),
+        ("Tsi", {"long": 25, "short": 13, "signal": 13}, lambda: TsiRef(25, 13, 13)),
+        (
+            "Kdj",
+            {**kdj, "slowk_ma": "sma", "slowd_ma": "sma"},
+            lambda: KdjRef(9, 3, 3, "sma", "sma"),
+        ),
+        (
+            "KdjMixed",
+            {**kdj, "slowk_ma": "ema", "slowd_ma": "rma"},
+            lambda: KdjRef(9, 3, 3, "ema", "rma"),
+        ),
+        (
+            "CoppockCurve",
+            {"wma_length": 10, "long_roc": 14, "short_roc": 11},
+            lambda: CoppockRef(10, 14, 11),
+        ),
+        ("RelativeVigorIndex", {"length": 10}, lambda: RvgiRef(10)),
+        (
+            "ChandeKrollStop",
+            {"p": 10, "x": "1", "q": 9},
+            lambda: ChandeKrollRef(10, Decimal(1), 9),
+        ),
+        ("AdvanceDeclineLine", {}, AdLineRef),
+        ("McClellanOscillator", {"fast": 19, "slow": 39}, lambda: McClellanRef(19, 39)),
+        ("Trin", {}, TrinRef),
+        ("UpDownVolumeRatio", {}, UdvrRef),
+        ("PutCallRatio", {"smoothing": 3}, lambda: PcrRef(3)),
+    ]
+
+
+# Batch-3 replay shape: close only (default) / [o,h,l,c] row / named breadth inputs.
+_B3_ROW = {"Kdj", "KdjMixed", "RelativeVigorIndex", "ChandeKrollStop"}
+_B3_INPUTS = {
+    "AdvanceDeclineLine": ("advances", "declines"),
+    "McClellanOscillator": ("advances", "declines"),
+    "Trin": ("advances", "declines", "adv_volume", "dec_volume"),
+    "UpDownVolumeRatio": ("adv_volume", "dec_volume"),
+    "PutCallRatio": ("put_volume", "call_volume"),
+}
+
+
+def replay_batch3(
+    name: str,
+    ind: Any,
+    closes: list[Decimal],
+    bars: list[list[Decimal]],
+    inputs: dict[str, list[Decimal]],
+) -> list[Any]:
+    """Replay a batch-3 reference indicator (shape depends on the kind, see _B3_*)."""
+    vals: list[Any] = []
+    for i, (c, row) in enumerate(zip(closes, bars, strict=True)):
+        if name in _B3_ROW:
+            r = ind.update(row)
+        elif name in _B3_INPUTS:
+            r = ind.update(*(inputs[k][i] for k in _B3_INPUTS[name]))
+        else:
+            r = ind.update(c)
+        vals.append(r if r is None or isinstance(r, dict) else _s(r))
+    return vals
+
+
 def _indicators() -> list[tuple[str, dict[str, Any], Any]]:
     return [
         ("SMA", {"period": 5}, lambda: SMA(5)),
@@ -804,6 +1101,22 @@ def build() -> dict[str, Any]:
                 case["volumes"] = [_s(v) for v in vols]
             if name in _B2_PAIR:
                 case["benchmarks"] = [_s(b) for b in bench]
+            case["values"] = vals
+            cases.append(case)
+    for cname, closes in _closes().items():
+        bars = _bars(closes)
+        breadth = _breadth(cname, len(closes))
+        for name, params, factory in _batch3():
+            vals = replay_batch3(name, factory(), closes, bars, breadth)
+            case = {
+                "case": cname,
+                "indicator": name,
+                "params": params,
+                "closes": [_s(c) for c in closes],
+                "bars": [[_s(x) for x in row] for row in bars],
+            }
+            if name in _B3_INPUTS:
+                case["inputs"] = {k: [_s(v) for v in breadth[k]] for k in _B3_INPUTS[name]}
             case["values"] = vals
             cases.append(case)
     return {
