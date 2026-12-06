@@ -5,7 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from tantra_library.indicators import EMA, MACD, RSI, BollingerBands, Supertrend
+from tantra_library.indicators import (
+    ADX,
+    ATR,
+    EMA,
+    MACD,
+    RSI,
+    BollingerBands,
+    Stochastic,
+    Supertrend,
+)
 from tantra_library.primitives import SMA
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +43,12 @@ def _make(name, params):
         return MACD(params["fast"], params["slow"], params["signal"])
     if name == "Supertrend":
         return Supertrend(params["period"], Decimal(params["multiplier"]))
+    if name == "ATR":
+        return ATR(params["period"])
+    if name == "ADX":
+        return ADX(params["period"])
+    if name == "Stochastic":
+        return Stochastic(params["period"], params["d_period"])
     raise AssertionError(name)
 
 

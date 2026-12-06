@@ -45,6 +45,12 @@ class MacdValue:
     histogram: Decimal
 
 
+@dataclass(frozen=True, slots=True)
+class StochasticValue:
+    k: Decimal
+    d: Decimal | None
+
+
 class ATR:
     def __init__(self, period: int) -> None:
         self._tr = TrueRange()
@@ -486,3 +492,117 @@ class Supertrend:
         self._prev_lower = None
         self._up = True
         self._value = None
+
+
+class ADX:
+    """Wilder ADX (mirrors tantra-market-indicators adx.rs; first value after 2*period bars)."""
+
+    def __init__(self, period: int) -> None:
+        _check_period(period)
+        self.period = period
+        self.reset()
+
+    @property
+    def value(self) -> Decimal | None:
+        return self._adx
+
+    def update(self, bar: Bar) -> Decimal | None:
+        high, low, close = bar.high, bar.low, bar.close
+        if self._prev_close is None:
+            self._prev_high, self._prev_low, self._prev_close = high, low, close
+            return None
+        assert self._prev_high is not None and self._prev_low is not None
+        prev_high, prev_low, prev_close = self._prev_high, self._prev_low, self._prev_close
+        self._prev_high, self._prev_low, self._prev_close = high, low, close
+
+        up = high - prev_high
+        down = prev_low - low
+        plus_dm = up if up > down and up > _ZERO else _ZERO
+        minus_dm = down if down > up and down > _ZERO else _ZERO
+        tr = max(high - low, abs(high - prev_close), abs(low - prev_close))
+
+        n = Decimal(self.period)
+        self._dm_samples += 1
+        if self._dm_samples <= self.period:
+            self._tr += tr
+            self._plus += plus_dm
+            self._minus += minus_dm
+            if self._dm_samples < self.period:
+                return None
+        else:
+            decay = n - _ONE
+            self._tr = self._tr * decay / n + tr
+            self._plus = self._plus * decay / n + plus_dm
+            self._minus = self._minus * decay / n + minus_dm
+
+        if self._tr == _ZERO:
+            plus_di = minus_di = _ZERO
+        else:
+            plus_di = _HUNDRED * self._plus / self._tr
+            minus_di = _HUNDRED * self._minus / self._tr
+        di_sum = plus_di + minus_di
+        dx = _ZERO if di_sum == _ZERO else _HUNDRED * abs(plus_di - minus_di) / di_sum
+
+        if self._adx is not None:
+            self._adx = (self._adx * (n - _ONE) + dx) / n
+            return self._adx
+        self._dx_samples += 1
+        self._dx_sum += dx
+        if self._dx_samples == self.period:
+            self._adx = self._dx_sum / n
+            return self._adx
+        return None
+
+    def reset(self) -> None:
+        self._prev_high: Decimal | None = None
+        self._prev_low: Decimal | None = None
+        self._prev_close: Decimal | None = None
+        self._dm_samples = 0
+        self._tr = _ZERO
+        self._plus = _ZERO
+        self._minus = _ZERO
+        self._dx_samples = 0
+        self._dx_sum = _ZERO
+        self._adx: Decimal | None = None
+
+
+class Stochastic:
+    """Stochastic %K/%D (mirrors tantra-market-indicators stochastic.rs; flat window -> 50)."""
+
+    def __init__(self, period: int, d_period: int) -> None:
+        _check_period(period)
+        _check_period(d_period)
+        self.period = period
+        self.d_period = d_period
+        self.reset()
+
+    @property
+    def value(self) -> StochasticValue | None:
+        return self._value
+
+    def update(self, bar: Bar) -> StochasticValue | None:
+        self._highs.append(bar.high)
+        self._lows.append(bar.low)
+        if len(self._highs) > self.period:
+            self._highs.popleft()
+            self._lows.popleft()
+        if len(self._highs) < self.period:
+            return None
+        hh = max(self._highs)
+        ll = min(self._lows)
+        denom = hh - ll
+        k = Decimal(50) if denom == _ZERO else _HUNDRED * (bar.close - ll) / denom
+        self._ks.append(k)
+        self._k_sum += k
+        if len(self._ks) > self.d_period:
+            self._k_sum -= self._ks.popleft()
+        d = self._k_sum / Decimal(self.d_period) if len(self._ks) == self.d_period else None
+        self._value = StochasticValue(k, d)
+        return self._value
+
+    def reset(self) -> None:
+        self._highs: deque[Decimal] = deque()
+        self._lows: deque[Decimal] = deque()
+        self._ks: deque[Decimal] = deque()
+        self._k_sum = _ZERO
+        self._value: StochasticValue | None = None

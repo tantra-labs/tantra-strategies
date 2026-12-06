@@ -8,7 +8,16 @@ from decimal import Decimal, getcontext
 from pathlib import Path
 from typing import Any
 
-from tantra_library.indicators import EMA, MACD, RSI, BollingerBands, Supertrend
+from tantra_library.indicators import (
+    ADX,
+    ATR,
+    EMA,
+    MACD,
+    RSI,
+    BollingerBands,
+    Stochastic,
+    Supertrend,
+)
 from tantra_library.primitives import SMA
 from tantra_strategies.sdk.bar import Bar
 
@@ -71,19 +80,27 @@ def _indicators() -> list[tuple[str, dict[str, Any], Any]]:
         ),
         ("MACD", {"fast": 12, "slow": 26, "signal": 9}, lambda: MACD(12, 26, 9)),
         ("Supertrend", {"period": 10, "multiplier": "3"}, lambda: Supertrend(10, Decimal(3))),
+        ("ATR", {"period": 14}, lambda: ATR(14)),
+        ("ADX", {"period": 14}, lambda: ADX(14)),
+        ("Stochastic", {"period": 14, "d_period": 3}, lambda: Stochastic(14, 3)),
     ]
+
+
+BAR_INDICATORS = {"Supertrend", "ATR", "ADX", "Stochastic"}
 
 
 def replay(name: str, ind: Any, closes: list[Decimal], bars: list[list[Decimal]]) -> list[Any]:
     rows: list[Any] = []
     for c, row in zip(closes, bars, strict=True):
-        v = ind.update(make_bar(row) if name == "Supertrend" else c)
+        v = ind.update(make_bar(row) if name in BAR_INDICATORS else c)
         if v is None:
             rows.append(None)
         elif name == "BollingerBands":
             rows.append({"upper": _s(v.upper), "middle": _s(v.middle), "lower": _s(v.lower)})
         elif name == "MACD":
             rows.append({"macd": _s(v.macd), "signal": _s(v.signal), "histogram": _s(v.histogram)})
+        elif name == "Stochastic":
+            rows.append({"k": _s(v.k), "d": None if v.d is None else _s(v.d)})
         else:
             rows.append(_s(v))
     return rows
