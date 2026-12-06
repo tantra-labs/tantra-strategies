@@ -88,3 +88,25 @@ def test_replay_matches_golden(case):
 
 def test_regeneration_is_identical():
     assert _gen.build() == DATA
+
+
+_SIBLING_COPIES = {
+    "tantra-ffi": ROOT.parent / "tantra-ffi" / "python" / "tests" / "golden" / "indicator_parity.json",
+    "tantra-market": ROOT.parent
+    / "tantra-market"
+    / "crates"
+    / "tantra-market-indicators"
+    / "tests"
+    / "golden"
+    / "indicator_parity.json",
+}
+
+
+@pytest.mark.parametrize("repo", sorted(_SIBLING_COPIES))
+def test_sibling_golden_copy_is_identical(repo):
+    copy = _SIBLING_COPIES[repo]
+    if not copy.parent.is_dir():
+        pytest.skip(f"sibling checkout {repo} absent ({copy.parent}); run tools/sync_indicator_golden.py")
+    assert copy.read_bytes() == GOLDEN.read_bytes(), (
+        f"{repo} golden copy drifted; run python tools/sync_indicator_golden.py"
+    )
