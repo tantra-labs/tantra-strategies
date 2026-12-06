@@ -49,6 +49,10 @@ def _make(name, params):
         return ADX(params["period"])
     if name == "Stochastic":
         return Stochastic(params["period"], params["d_period"])
+    # Reference classes defined in the generator (root gap 0016 step 4 additions).
+    for gname, gparams, factory in _gen._indicators():
+        if gname == name and gparams == params:
+            return factory()
     raise AssertionError(name)
 
 
