@@ -978,6 +978,329 @@ def replay_batch3(
     return vals
 
 
+# --- Batch-4 "no Rust twin" references (gap 0016): mirror the tantra-ffi wheel math, plain Decimal. ---
+# Transcendental results (exp/ln/log10 in Alma/Hurst/HistoricalVolatility/Choppiness) are compared
+# with a declared absolute tolerance of 1e-12 by the Rust and wheel parity tests (_B4_TOL_KINDS).
+# Statistics are two-pass over the window (the wheel's O(1) running-sum variants lose precision).
+
+_B4_TOL_KINDS = ("Alma", "HurstExponent", "HistoricalVolatility", "ChoppinessIndex")
+_B4_TOL = "1e-12"
+
+
+class AlmaRef:
+    """Gaussian-weighted MA: w_i = exp(-(i-m)^2 / (2 s^2)), m = floor(offset*(n-1)), s = n/sigma."""
+
+    def __init__(self, n: int, offset: Decimal, sigma: Decimal) -> None:
+        m = (offset * (n - 1)).quantize(Decimal(1), rounding="ROUND_FLOOR")
+        s = Decimal(n) / sigma
+        w = [(-((Decimal(i) - m) ** 2) / (2 * s * s)).exp() for i in range(n)]
+        tot = sum(w, Decimal(0))
+        self.w, self.win = [v / tot for v in w], _Win(n)
+
+    def update(self, x: Decimal) -> Decimal | None:
+        win = self.win.push(x)
+        return None if win is None else sum((a * b for a, b in zip(self.w, win)), Decimal(0))
+
+
+class HurstRef:
+    """Single-window R/S Hurst: ln(R/S)/ln(n) over n = length-1 increments, clamped to [0, 1]."""
+
+    def __init__(self, length: int) -> None:
+        self.win = _Win(length)
+
+    def update(self, x: Decimal) -> Decimal | None:
+        w = self.win.push(x)
+        if w is None:
+            return None
+        d = [b - a for a, b in zip(w, w[1:])]
+        n = len(d)
+        m = sum(d, Decimal(0)) / n
+        s = (sum(((v - m) ** 2 for v in d), Decimal(0)) / n).sqrt()
+        cum, lo, hi = Decimal(0), Decimal(0), Decimal(0)
+        for v in d:
+            cum += v - m
+            lo, hi = min(lo, cum), max(hi, cum)
+        r = hi - lo
+        if s <= 0 or r <= 0:
+            return Decimal("0.5")
+        return max(Decimal(0), min(Decimal(1), (r / s).ln() / Decimal(n).ln()))
+
+
+class HistVolRef:
+    """100 * population stdev of ln(close/prev) over n returns * sqrt(periods_per_year)."""
+
+    def __init__(self, n: int, ppy: Decimal) -> None:
+        self.ppy, self.prev, self.win = ppy, None, _Win(n)
+
+    def update(self, x: Decimal) -> Decimal | None:
+        prev, self.prev = self.prev, x
+        if prev is None:
+            return None
+        r = (x / prev).ln() if x > 0 and prev > 0 else Decimal(0)
+        w = self.win.push(r)
+        return None if w is None else Decimal(100) * _pop_stats(w)[1] * self.ppy.sqrt()
+
+
+class ChopRef:
+    """100 * log10(sum(TR, n) / (highest high - lowest low)) / log10(n); first TR = high - low."""
+
+    def __init__(self, n: int) -> None:
+        self.n, self.prev = n, None
+        self.tr, self.h, self.l = _Win(n), _Win(n), _Win(n)
+
+    def update(self, b: list[Decimal]) -> Decimal | None:
+        h, lo, c = b[1], b[2], b[3]
+        prev, self.prev = self.prev, c
+        tr = h - lo if prev is None else max(h - lo, abs(h - prev), abs(lo - prev))
+        wt, wh, wl = self.tr.push(tr), self.h.push(h), self.l.push(lo)
+        if wt is None or wh is None or wl is None:
+            return None
+        rng, total = max(wh) - min(wl), sum(wt, Decimal(0))
+        if rng <= 0 or total <= 0:
+            return Decimal(0)
+        return Decimal(100) * (total / rng).log10() / Decimal(self.n).log10()
+
+
+class CorrRef:
+    """Pearson correlation of close vs benchmark prices over n bars, clamped to [-1, 1]; 0 if flat."""
+
+    def __init__(self, n: int) -> None:
+        self.x, self.y = _Win(n), _Win(n)
+
+    def update(self, x: Decimal, y: Decimal) -> Decimal | None:
+        wx, wy = self.x.push(x), self.y.push(y)
+        if wx is None or wy is None:
+            return None
+        n = len(wx)
+        mx, my = sum(wx, Decimal(0)) / n, sum(wy, Decimal(0)) / n
+        cov = sum(((a - mx) * (b - my) for a, b in zip(wx, wy)), Decimal(0))
+        vx = sum(((a - mx) ** 2 for a in wx), Decimal(0))
+        vy = sum(((b - my) ** 2 for b in wy), Decimal(0))
+        if vx <= 0 or vy <= 0:
+            return Decimal(0)
+        r = cov / (vx * vy).sqrt()
+        return Decimal(1) if r > 1 else max(r, Decimal(-1))
+
+
+class FractalsRef:
+    """5-bar Williams fractals, flags (1/0) for bar t-2: strictly beyond the two bars each side."""
+
+    def __init__(self) -> None:
+        self.h, self.l = _Win(5), _Win(5)
+
+    def update(self, b: list[Decimal]) -> dict[str, str] | None:
+        h, lo = self.h.push(b[1]), self.l.push(b[2])
+        if h is None or lo is None:
+            return None
+        up = all(h[2] > h[i] for i in (0, 1, 3, 4))
+        down = all(lo[2] < lo[i] for i in (0, 1, 3, 4))
+        return {"up": "1" if up else "0", "down": "1" if down else "0"}
+
+
+_FIB = ("l0", "l236", "l382", "l500", "l618", "l786", "l1000")
+_FIB_RATIOS = (
+    Decimal(0), Decimal("0.236"), Decimal("0.382"), Decimal("0.5"),
+    Decimal("0.618"), Decimal("0.786"), Decimal(1),
+)  # fmt: skip
+
+
+class FibRef:
+    """Levels of the rolling n-bar range: highest high - range * ratio."""
+
+    def __init__(self, n: int) -> None:
+        self.h, self.l = _Win(n), _Win(n)
+
+    def update(self, b: list[Decimal]) -> dict[str, str] | None:
+        h, lo = self.h.push(b[1]), self.l.push(b[2])
+        if h is None or lo is None:
+            return None
+        hi, low = max(h), min(lo)
+        rng = hi - low
+        return {k: _s(hi - rng * r) for k, r in zip(_FIB, _FIB_RATIOS)}
+
+
+class LinRegRef:
+    """Least-squares line over n closes: end value, slope, end +/- dev * population residual std."""
+
+    def __init__(self, n: int, up: Decimal, lo: Decimal) -> None:
+        self.n, self.up, self.lo, self.win = n, up, lo, _Win(n)
+
+    def update(self, x: Decimal) -> dict[str, str] | None:
+        w = self.win.push(x)
+        if w is None:
+            return None
+        n = self.n
+        sx = Decimal(n * (n - 1)) / 2
+        sxx = Decimal((n - 1) * n * (2 * n - 1)) / 6
+        sy = sum(w, Decimal(0))
+        sxy = sum((Decimal(i) * y for i, y in enumerate(w)), Decimal(0))
+        slope = (n * sxy - sx * sy) / (n * sxx - sx * sx)
+        icpt = (sy - slope * sx) / n
+        sse = sum(((y - (icpt + slope * i)) ** 2 for i, y in enumerate(w)), Decimal(0))
+        std = (sse / n).sqrt()
+        end = icpt + slope * (n - 1)
+        return {
+            "value": _s(end),
+            "slope": _s(slope),
+            "upper": _s(end + self.up * std),
+            "lower": _s(end - self.lo * std),
+        }
+
+
+class KlingerRef:
+    """Signed volume (+V if hlc3 >= previous hlc3) -> SMA-seeded EMA(fast) - EMA(slow), EMA signal."""
+
+    def __init__(self, fast: int, slow: int, signal: int) -> None:
+        self.f, self.s, self.sig, self.prev = EmaSmaRef(fast), EmaSmaRef(slow), EmaSmaRef(signal), None
+
+    def update(self, b: list[Decimal], vol: Decimal) -> dict[str, str] | None:
+        tp = (b[1] + b[2] + b[3]) / 3
+        prev, self.prev = self.prev, tp
+        if prev is None:
+            return None
+        sv = vol if tp >= prev else -vol
+        f, s = self.f.update(sv), self.s.update(sv)
+        if f is None or s is None:
+            return None
+        k = f - s
+        sig = self.sig.update(k)
+        return None if sig is None else {"klinger": _s(k), "signal": _s(sig)}
+
+
+class _AtrFirstRef:
+    """Wilder ATR, first TR = high - low, SMA seed over the first n true ranges."""
+
+    def __init__(self, n: int) -> None:
+        self.n, self.prev, self.seed, self.v = n, None, [], None
+
+    def update(self, h: Decimal, lo: Decimal, c: Decimal) -> Decimal | None:
+        prev, self.prev = self.prev, c
+        tr = h - lo if prev is None else max(h - lo, abs(h - prev), abs(lo - prev))
+        if self.v is None:
+            self.seed.append(tr)
+            if len(self.seed) < self.n:
+                return None
+            self.v = sum(self.seed, Decimal(0)) / self.n
+        else:
+            self.v = (self.v * (self.n - 1) + tr) / self.n
+        return self.v
+
+
+class VolStopRef:
+    """ATR trailing volatility stop; direction +1 = uptrend (stop below close), -1 = downtrend."""
+
+    def __init__(self, n: int, mult: Decimal) -> None:
+        self.atr, self.mult, self.started, self.up = _AtrFirstRef(n), mult, False, True
+        self.mx = self.mn = self.stop = Decimal(0)
+
+    def update(self, b: list[Decimal]) -> dict[str, str] | None:
+        c = b[3]
+        atr = self.atr.update(b[1], b[2], c)
+        if atr is None:
+            return None
+        m = self.mult * atr
+        if not self.started:
+            self.started = True
+            self.mx = self.mn = c
+            self.stop = c - m
+        self.mx, self.mn = max(self.mx, c), min(self.mn, c)
+        if self.up:
+            self.stop = max(self.stop, self.mx - m)
+        else:
+            self.stop = min(self.stop, self.mn + m)
+        up = c - self.stop >= 0
+        if up != self.up:
+            self.mx = self.mn = c
+            self.stop = c - m if up else c + m
+            self.up = up
+        return {"value": _s(self.stop), "direction": "1" if self.up else "-1"}
+
+
+def _batch4_closes() -> dict[str, list[Decimal]]:
+    """The shared close series plus a zigzag that produces Williams fractals and stop flips."""
+    zig = []
+    for i in range(60):
+        t = i % 16
+        zig.append(Decimal(10000 + (t if t <= 8 else 16 - t) * 90 + ((i * 7) % 5) * 10) / 100)
+    return {**_closes(), "zigzag_60": zig}
+
+
+def _bars4(closes: list[Decimal]) -> list[list[Decimal]]:
+    """[open, high, low, close] rows centred on the close with a deterministic wick jitter.
+
+    Unlike `_bars` (whose high/low tie with the neighbouring bar at every local close extreme)
+    these rows can form strict 5-bar Williams fractals.
+    """
+    rows = []
+    prev = closes[0]
+    for i, c in enumerate(closes):
+        hi = c + SPREAD + Decimal((i * 3) % 4) / 10
+        lo = c - SPREAD - Decimal((i * 5) % 3) / 10
+        rows.append([prev, max(hi, prev), min(lo, prev), c])
+        prev = c
+    return rows
+
+
+def _batch4() -> list[tuple[str, dict[str, Any], Any]]:
+    return [
+        (
+            "Alma",
+            {"period": 9, "offset": "0.85", "sigma": "6"},
+            lambda: AlmaRef(9, Decimal("0.85"), Decimal(6)),
+        ),
+        ("HurstExponent", {"length": 20}, lambda: HurstRef(20)),
+        (
+            "HistoricalVolatility",
+            {"length": 10, "periods_per_year": "252"},
+            lambda: HistVolRef(10, Decimal(252)),
+        ),
+        ("ChoppinessIndex", {"length": 14}, lambda: ChopRef(14)),
+        ("Correlation", {"length": 20}, lambda: CorrRef(20)),
+        ("WilliamsFractals", {}, FractalsRef),
+        ("FibonacciRetracement", {"length": 20}, lambda: FibRef(20)),
+        (
+            "LinearRegression",
+            {"length": 20, "upper_deviation": "2", "lower_deviation": "1.5"},
+            lambda: LinRegRef(20, Decimal(2), Decimal("1.5")),
+        ),
+        (
+            "KlingerOscillator",
+            {"fast": 5, "slow": 10, "signal": 4},
+            lambda: KlingerRef(5, 10, 4),
+        ),
+        ("VolatilityStop", {"length": 10, "mult": "2"}, lambda: VolStopRef(10, Decimal(2))),
+    ]
+
+
+# Batch-4 replay shape: close only (default) / [o,h,l,c] row / (row, volume) / (close, benchmark).
+_B4_ROW = {"ChoppinessIndex", "WilliamsFractals", "FibonacciRetracement", "VolatilityStop"}
+_B4_ROWV = {"KlingerOscillator"}
+_B4_PAIR = {"Correlation"}
+
+
+def replay_batch4(
+    name: str,
+    ind: Any,
+    closes: list[Decimal],
+    bars: list[list[Decimal]],
+    vols: list[Decimal],
+    bench: list[Decimal],
+) -> list[Any]:
+    """Replay a batch-4 reference indicator (shape depends on the kind, see _B4_*)."""
+    vals: list[Any] = []
+    for c, row, v, b in zip(closes, bars, vols, bench, strict=True):
+        if name in _B4_ROW:
+            r = ind.update(row)
+        elif name in _B4_ROWV:
+            r = ind.update(row, v)
+        elif name in _B4_PAIR:
+            r = ind.update(c, b)
+        else:
+            r = ind.update(c)
+        vals.append(r if r is None or isinstance(r, dict) else _s(r))
+    return vals
+
+
 def _indicators() -> list[tuple[str, dict[str, Any], Any]]:
     return [
         ("SMA", {"period": 5}, lambda: SMA(5)),
@@ -1117,6 +1440,25 @@ def build() -> dict[str, Any]:
             }
             if name in _B3_INPUTS:
                 case["inputs"] = {k: [_s(v) for v in breadth[k]] for k in _B3_INPUTS[name]}
+            case["values"] = vals
+            cases.append(case)
+    for cname, closes in _batch4_closes().items():
+        bars = _bars4(closes)
+        vols = _volumes(cname, len(closes))
+        bench = _benchmarks(cname, len(closes))
+        for name, params, factory in _batch4():
+            vals = replay_batch4(name, factory(), closes, bars, vols, bench)
+            case = {
+                "case": cname,
+                "indicator": name,
+                "params": params,
+                "closes": [_s(c) for c in closes],
+                "bars": [[_s(x) for x in row] for row in bars],
+            }
+            if name in _B4_ROWV:
+                case["volumes"] = [_s(v) for v in vols]
+            if name in _B4_PAIR:
+                case["benchmarks"] = [_s(b) for b in bench]
             case["values"] = vals
             cases.append(case)
     return {
