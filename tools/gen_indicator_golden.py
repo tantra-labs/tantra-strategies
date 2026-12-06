@@ -474,6 +474,24 @@ def replay(name: str, ind: Any, closes: list[Decimal], bars: list[list[Decimal]]
     return rows
 
 
+def replay_batch1(
+    name: str, ind: Any, closes: list[Decimal], bars: list[list[Decimal]], vols: list[Decimal]
+) -> list[Any]:
+    """Replay a batch-1 reference indicator (shape depends on the kind, see _B1_*)."""
+    vals: list[Any] = []
+    for c, row, v in zip(closes, bars, vols, strict=True):
+        if name in _B1_ROW:
+            r = ind.update(row)
+        elif name in _B1_CV:
+            r = ind.update(c, v)
+        elif name in _B1_ROWV:
+            r = ind.update(row, v)
+        else:
+            r = ind.update(c)
+        vals.append(None if r is None else _s(r))
+    return vals
+
+
 def build() -> dict[str, Any]:
     getcontext().prec = PREC
     cases = []
@@ -494,17 +512,7 @@ def build() -> dict[str, Any]:
         bars = _bars(closes)
         vols = _volumes(cname, len(closes))
         for name, params, factory in _batch1():
-            ind, vals = factory(), []
-            for c, row, v in zip(closes, bars, vols, strict=True):
-                if name in _B1_ROW:
-                    r = ind.update(row)
-                elif name in _B1_CV:
-                    r = ind.update(c, v)
-                elif name in _B1_ROWV:
-                    r = ind.update(row, v)
-                else:
-                    r = ind.update(c)
-                vals.append(None if r is None else _s(r))
+            vals = replay_batch1(name, factory(), closes, bars, vols)
             case = {
                 "case": cname,
                 "indicator": name,

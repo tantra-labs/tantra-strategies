@@ -50,7 +50,7 @@ def _make(name, params):
     if name == "Stochastic":
         return Stochastic(params["period"], params["d_period"])
     # Reference classes defined in the generator (root gap 0016 step 4 additions).
-    for gname, gparams, factory in _gen._indicators():
+    for gname, gparams, factory in [*_gen._indicators(), *_gen._batch1()]:
         if gname == name and gparams == params:
             return factory()
     raise AssertionError(name)
@@ -61,10 +61,12 @@ def test_replay_matches_golden(case):
     getcontext().prec = DATA["decimal_prec"]
     closes = [Decimal(c) for c in case["closes"]]
     bars = [[Decimal(x) for x in row] for row in case["bars"]]
-    assert (
-        _gen.replay(case["indicator"], _make(case["indicator"], case["params"]), closes, bars)
-        == case["values"]
-    )
+    ind = _make(case["indicator"], case["params"])
+    if case["indicator"] in {n for n, _, _ in _gen._batch1()}:
+        vols = [Decimal(v) for v in case.get("volumes", ["0"] * len(closes))]
+        assert _gen.replay_batch1(case["indicator"], ind, closes, bars, vols) == case["values"]
+    else:
+        assert _gen.replay(case["indicator"], ind, closes, bars) == case["values"]
 
 
 def test_regeneration_is_identical():
