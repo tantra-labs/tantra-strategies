@@ -38,6 +38,13 @@ class AlligatorValue:
     lips: Decimal | None
 
 
+@dataclass(frozen=True, slots=True)
+class MacdValue:
+    macd: Decimal
+    signal: Decimal
+    histogram: Decimal
+
+
 class ATR:
     def __init__(self, period: int) -> None:
         self._tr = TrueRange()
@@ -381,4 +388,101 @@ class AwesomeOscillator:
     def reset(self) -> None:
         self._fast.reset()
         self._slow.reset()
+        self._value = None
+
+
+class MACD:
+    """MACD: fast/slow first-seeded EMAs of the input, signal = EMA of the MACD line."""
+
+    def __init__(self, fast: int = 12, slow: int = 26, signal: int = 9) -> None:
+        if fast <= 0 or slow <= 0 or signal <= 0:
+            raise InvalidParam("periods must be > 0")
+        if fast >= slow:
+            raise InvalidParam("fast must be < slow")
+        self._fast = EMA(fast)
+        self._slow = EMA(slow)
+        self._signal = EMA(signal)
+        self._value: MacdValue | None = None
+
+    @property
+    def value(self) -> MacdValue | None:
+        return self._value
+
+    def update(self, x: Decimal) -> MacdValue:
+        f = self._fast.update(x)
+        s = self._slow.update(x)
+        assert f is not None and s is not None
+        line = f - s
+        sig = self._signal.update(line)
+        assert sig is not None
+        self._value = MacdValue(line, sig, line - sig)
+        return self._value
+
+    def reset(self) -> None:
+        self._fast.reset()
+        self._slow.reset()
+        self._signal.reset()
+        self._value = None
+
+
+class Supertrend:
+    """ATR-band trend follower (mirrors tantra-market-indicators supertrend.rs)."""
+
+    def __init__(self, period: int, multiplier: Decimal) -> None:
+        _check_period(period)
+        if not isinstance(multiplier, Decimal) or not multiplier.is_finite() or multiplier < _ZERO:
+            raise InvalidParam("multiplier must be a non-negative finite Decimal")
+        self.period = period
+        self.multiplier = multiplier
+        self._atr = ATR(period)
+        self._prev_close: Decimal | None = None
+        self._prev_upper: Decimal | None = None
+        self._prev_lower: Decimal | None = None
+        self._up = True
+        self._value: Decimal | None = None
+
+    @property
+    def value(self) -> Decimal | None:
+        return self._value
+
+    @property
+    def is_uptrend(self) -> bool:
+        return self._up
+
+    def update(self, bar: Bar) -> Decimal | None:
+        atr = self._atr.update(bar)
+        prior_close = self._prev_close
+        self._prev_close = bar.close
+        if atr is None:
+            return None
+        hl2 = (bar.high + bar.low) / 2
+        band = self.multiplier * atr
+        basic_upper = hl2 + band
+        basic_lower = hl2 - band
+        pu, pl = self._prev_upper, self._prev_lower
+        if pu is not None and prior_close is not None and basic_upper >= pu and prior_close <= pu:
+            final_upper = pu
+        else:
+            final_upper = basic_upper
+        if pl is not None and prior_close is not None and basic_lower <= pl and prior_close >= pl:
+            final_lower = pl
+        else:
+            final_lower = basic_lower
+        if self._value is not None and not self._up:
+            up = bar.close > final_upper
+        else:
+            up = bar.close >= final_lower
+        st = final_lower if up else final_upper
+        self._prev_upper = final_upper
+        self._prev_lower = final_lower
+        self._up = up
+        self._value = st
+        return st
+
+    def reset(self) -> None:
+        self._atr.reset()
+        self._prev_close = None
+        self._prev_upper = None
+        self._prev_lower = None
+        self._up = True
         self._value = None

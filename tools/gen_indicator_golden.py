@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from decimal import Decimal, getcontext
 from pathlib import Path
 from typing import Any
 
-from tantra_library.indicators import EMA, RSI, BollingerBands
+from tantra_library.indicators import EMA, MACD, RSI, BollingerBands, Supertrend
 from tantra_library.primitives import SMA
+from tantra_strategies.sdk.bar import Bar
 
 OUT = Path(__file__).resolve().parent.parent / "tests" / "golden" / "indicator_parity.json"
 PREC = 28
+SPREAD = Decimal("0.35")
+_TS = datetime(2024, 1, 1, tzinfo=UTC)
 
 
 def _trend_chop(n: int) -> list[int]:
@@ -35,6 +39,22 @@ def _closes() -> dict[str, list[Decimal]]:
     return {k: [Decimal(v) / 100 for v in vs] for k, vs in cents.items()}
 
 
+def _bars(closes: list[Decimal]) -> list[list[Decimal]]:
+    """Deterministic [open, high, low, close] rows derived from a close series."""
+    rows = []
+    prev = closes[0]
+    for c in closes:
+        o = prev
+        rows.append([o, max(o, c) + SPREAD, min(o, c) - SPREAD, c])
+        prev = c
+    return rows
+
+
+def make_bar(row: list[Decimal]) -> Bar:
+    o, h, lo, c = row
+    return Bar("X", _TS, o, h, lo, c, 1000)
+
+
 def _s(x: Decimal) -> str:
     return str(x)
 
@@ -49,17 +69,21 @@ def _indicators() -> list[tuple[str, dict[str, Any], Any]]:
             {"period": 20, "deviations": "2"},
             lambda: BollingerBands(20, Decimal(2)),
         ),
+        ("MACD", {"fast": 12, "slow": 26, "signal": 9}, lambda: MACD(12, 26, 9)),
+        ("Supertrend", {"period": 10, "multiplier": "3"}, lambda: Supertrend(10, Decimal(3))),
     ]
 
 
-def replay(name: str, ind: Any, closes: list[Decimal]) -> list[Any]:
+def replay(name: str, ind: Any, closes: list[Decimal], bars: list[list[Decimal]]) -> list[Any]:
     rows: list[Any] = []
-    for c in closes:
-        v = ind.update(c)
+    for c, row in zip(closes, bars, strict=True):
+        v = ind.update(make_bar(row) if name == "Supertrend" else c)
         if v is None:
             rows.append(None)
         elif name == "BollingerBands":
             rows.append({"upper": _s(v.upper), "middle": _s(v.middle), "lower": _s(v.lower)})
+        elif name == "MACD":
+            rows.append({"macd": _s(v.macd), "signal": _s(v.signal), "histogram": _s(v.histogram)})
         else:
             rows.append(_s(v))
     return rows
@@ -69,6 +93,7 @@ def build() -> dict[str, Any]:
     getcontext().prec = PREC
     cases = []
     for cname, closes in _closes().items():
+        bars = _bars(closes)
         for name, params, factory in _indicators():
             cases.append(
                 {
@@ -76,7 +101,8 @@ def build() -> dict[str, Any]:
                     "indicator": name,
                     "params": params,
                     "closes": [_s(c) for c in closes],
-                    "values": replay(name, factory(), closes),
+                    "bars": [[_s(x) for x in row] for row in bars],
+                    "values": replay(name, factory(), closes, bars),
                 }
             )
     return {

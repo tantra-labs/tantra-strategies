@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tantra_library.indicators import EMA, RSI, BollingerBands
+from tantra_library.indicators import EMA, MACD, RSI, BollingerBands, Supertrend
 from tantra_library.primitives import SMA
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +30,10 @@ def _make(name, params):
         return RSI(params["period"])
     if name == "BollingerBands":
         return BollingerBands(params["period"], Decimal(params["deviations"]))
+    if name == "MACD":
+        return MACD(params["fast"], params["slow"], params["signal"])
+    if name == "Supertrend":
+        return Supertrend(params["period"], Decimal(params["multiplier"]))
     raise AssertionError(name)
 
 
@@ -37,8 +41,9 @@ def _make(name, params):
 def test_replay_matches_golden(case):
     getcontext().prec = DATA["decimal_prec"]
     closes = [Decimal(c) for c in case["closes"]]
+    bars = [[Decimal(x) for x in row] for row in case["bars"]]
     assert (
-        _gen.replay(case["indicator"], _make(case["indicator"], case["params"]), closes)
+        _gen.replay(case["indicator"], _make(case["indicator"], case["params"]), closes, bars)
         == case["values"]
     )
 
