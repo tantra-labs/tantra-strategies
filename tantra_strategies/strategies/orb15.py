@@ -84,7 +84,7 @@ class _OrbPositionState:
 class Orb15Strategy(Strategy):
     """Opening-range breakout strategy sharing ``OuterBufferStopPolicy`` & scene emitter."""
 
-    instrument = "NSE:NIFTY50-INDEX"
+    instrument = Parameter(default="NSE:NIFTY50-INDEX")
     opening_bars = Parameter(default=3, min=1, max=30, step=1)
     asset_class = Parameter(default="index")
     horizon_mode = Parameter(default="intraday")

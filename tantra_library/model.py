@@ -149,9 +149,19 @@ class Provenance:
     origin: str
     reference_url: str | None = None
     notes: str = ""
+    license_spdx: str = ""
+    attribution: str = ""
+    commercial_use: bool = True
 
     def to_dict(self) -> dict[str, object]:
-        return {"origin": self.origin, "reference_url": self.reference_url, "notes": self.notes}
+        return {
+            "origin": self.origin,
+            "reference_url": self.reference_url,
+            "notes": self.notes,
+            "license_spdx": self.license_spdx,
+            "attribution": self.attribution,
+            "commercial_use": self.commercial_use,
+        }
 
 
 class StreamingComputation(Protocol):
@@ -182,6 +192,7 @@ class Entry:
     provenance: Provenance | None = None
     body_md: str = ""
     runnable_step: str | None = None
+    entry_version: str = "1.0.0"
     factory: Factory | None = field(default=None, compare=False, repr=False)
 
     @property
@@ -207,6 +218,7 @@ class Entry:
             "provenance": None if self.provenance is None else self.provenance.to_dict(),
             "body_md": self.body_md,
             "runnable_step": self.runnable_step,
+            "entry_version": self.entry_version,
             "computable": self.computable,
         }
 

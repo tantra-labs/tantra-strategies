@@ -197,7 +197,7 @@ class ElephantEdgeStrategy(Strategy):
     """
 
     # -- plan §6 declarative parameters --------------------------------------
-    instrument = "NSE:NIFTY50-INDEX"
+    instrument = Parameter(default="NSE:NIFTY50-INDEX")
     elephant_support_percentiles = Parameter(default=(25, 35))
     elephant_resistance_percentiles = Parameter(default=(63, 74))
     use_oi_walls = Parameter(default=True)

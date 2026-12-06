@@ -8,30 +8,40 @@ version = "0.1.0"
 description = "Production quantitative strategy SDK and declarative step catalog: Quoting, Arbitrage, Market Making, TWAP/VWAP slicers, Turtle breakout, Risk Parity."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = { text = "MIT (SDK); mixed CC-BY-NC-SA-4.0 / MPL-2.0 entries in tantra_library — see NOTICE" }
 dependencies = [
-    "tantra>=0.1.0",
-    "pydantic>=2.0.0",
+    "tantra~=0.1.0",
+    "pydantic>=2.0.0,<3",
 ]
 
 [project.scripts]
 tantra-library-mcp = "tantra_library.mcp.server:main"
+tantra-validate-manifests = "tantra_strategies.manifest.validate:main"
 
 [project.optional-dependencies]
 lakehouse = [
-    "tantra-data",
+    "tantra-data~=0.1.0",
 ]
 dev = [
     "pytest>=8.0.0",
     "ruff>=0.4.0",
     "mypy>=1.8.0",
+    "jsonschema>=4.20.0",
 ]
 
 [tool.setuptools.packages.find]
 include = ["tantra_strategies*", "tantra_library*"]
 
 [tool.setuptools.package-data]
-tantra_library = ["concepts/*.md"]
+tantra_strategies = ["py.typed"]
+"tantra_strategies._data" = [
+    "registry.json",
+    "manifests/**/*.toml",
+    "schema/*.json",
+    "catalog_steps/**/*.toml",
+    "catalog_steps/**/*.py",
+]
+tantra_library = ["py.typed", "concepts/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -53,4 +63,4 @@ warn_unused_ignores = true
 warn_redundant_casts = true
 no_implicit_optional = true
 ignore_missing_imports = true
-exclude = [".venv", "site", "build"]
+exclude = [".venv", "site", "build", "tantra_strategies/_data"]

@@ -78,7 +78,18 @@ def frame_to_scene(
     window = n if tail is None else min(n, max(tail, 0))
     window = min(window, MAX_POINTS)
     start = n - window
-    em = OverlaySceneEmitter(entry.id, symbol, timeframe)
+    meta: dict[str, object] = {
+        "entry_id": entry.id,
+        "entry_version": entry.entry_version,
+    }
+    if entry.provenance is not None:
+        meta["provenance"] = entry.provenance.to_dict()
+        if entry.provenance.license_spdx:
+            meta["license_spdx"] = entry.provenance.license_spdx
+        if entry.provenance.attribution:
+            meta["attribution"] = entry.provenance.attribution
+        meta["commercial_use"] = entry.provenance.commercial_use
+    em = OverlaySceneEmitter(entry.id, symbol, timeframe, metadata=meta)
 
     cols = frame.columns
     price_names = [o.name for o in entry.outputs if o.unit == OutputUnit.PRICE and o.name in cols]
@@ -132,12 +143,10 @@ def study_to_scene(
     symbol: str,
     timeframe: str,
 ) -> OverlayScene:
-    """One marker per listed study event (at most 500) plus a summary hint at the last one.
-
-    ``result.events`` holds only the events the study listed (``max_events_listed``,
-    chronological), so the hint says how many of ``event_count`` are drawn.
-    """
-    em = OverlaySceneEmitter(result.entry_id, symbol, timeframe)
+    """One marker per listed study event (at most 500) plus a summary hint at the last one."""
+    em = OverlaySceneEmitter(
+        result.entry_id, symbol, timeframe, metadata={"entry_id": result.entry_id}
+    )
     index = {b.ts: i for i, b in enumerate(bars)}
     side = MarkerSide.BUY if result.direction == 1 else MarkerSide.SELL
     placed: list[tuple[int, Decimal]] = []

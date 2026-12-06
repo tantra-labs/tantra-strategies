@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://docs.tantra-labs.io/schema/basket-manifest.schema.json",
   "title": "Tantra basket manifest",
-  "description": "Declarative manifests/baskets/*.toml manifest (plan 0001 Phase 2): groups StrategyManifest references under one combined capital/risk budget. The 'member allocations sum to at most combined_capital' constraint and the single-mode (weight XOR allocation) rule are enforced by the BasketManifest pydantic model.",
+  "description": "Declarative manifests/baskets/*.toml manifest (plan 0001 Phase 2 & plan 0002): groups StrategyManifest references under one combined capital/risk budget with optional universe selector or screen preset.",
   "type": "object",
   "required": ["basket_name", "version", "combined_capital", "member_strategies"],
   "properties": {
@@ -17,6 +17,19 @@
     "combined_capital": {
       "type": ["integer", "number", "string"],
       "exclusiveMinimum": 0
+    },
+    "universe": {
+      "type": "object",
+      "properties": {
+        "index": { "type": "string" },
+        "cap_bucket": { "type": "string" },
+        "sector": { "type": "string" },
+        "rule": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "screen": {
+      "type": "string"
     },
     "risk_budget": {
       "type": "object",

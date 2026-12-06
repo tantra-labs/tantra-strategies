@@ -8,6 +8,7 @@ from tantra_strategies.manifest.basket import (
     BasketManifest,
     MemberStrategyRef,
     RiskBudget,
+    UniverseSelector,
     optimize_allocations,
 )
 from tantra_strategies.manifest.basket_run import BasketRunResult, RiskBudgetViolation, run_basket
@@ -17,7 +18,12 @@ from tantra_strategies.manifest.strategy import (
     InstrumentSelector,
     StrategyManifest,
 )
-from tantra_strategies.manifest.version import PROMOTION_ORDER, PromotionRecord, PromotionStatus
+from tantra_strategies.manifest.version import (
+    PROMOTION_ORDER,
+    ManifestError,
+    PromotionRecord,
+    PromotionStatus,
+)
 
 __all__ = [
     "PROMOTION_ORDER",
@@ -25,6 +31,7 @@ __all__ = [
     "BasketRunResult",
     "CapitalAllocation",
     "InstrumentSelector",
+    "ManifestError",
     "MemberStrategyRef",
     "ParameterSpec",
     "PromotionRecord",
@@ -32,6 +39,7 @@ __all__ = [
     "RiskBudget",
     "RiskBudgetViolation",
     "StrategyManifest",
+    "UniverseSelector",
     "optimize_allocations",
     "run_basket",
 ]

@@ -17,10 +17,13 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install ruff mypy pytest pydantic
+          pip install -c constraints.txt ruff mypy pytest pydantic jsonschema
+          pip install --no-deps -e .
       - name: Lint (ruff)
         run: ruff check . && ruff format --check .
-      - name: Type check (mypy)
-        run: mypy tantra_strategies
+      - name: Type check (mypy --strict)
+        run: mypy --strict tantra_strategies tantra_library
+      - name: Validate packaged manifests
+        run: tantra-validate-manifests --quiet
       - name: Tests (pytest)
-        run: pytest -q
+        run: pytest -q tests/

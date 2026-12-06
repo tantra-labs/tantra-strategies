@@ -1,0 +1,2896 @@
+[
+  {
+    "id": "concept.adaptive-ma",
+    "kind": "concept",
+    "title": "Adaptive Moving Average",
+    "summary": "Averages whose speed adapts.",
+    "family": "family.trend",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nAn adaptive moving average changes how quickly it follows price depending on market\nconditions. When price trends cleanly it hugs price; when price chops it flattens. VIDYA\n(Variable Index Dynamic Average) uses momentum strength as the speed dial.\n\n## How it's calculated\n\n```\nk      = 2 / (length + 1)\ncmo    = |CMO(momentum)| / 100        # 0 (sideways) .. 1 (one-directional)\nVIDYA[t] = k * cmo * price + (1 - k * cmo) * VIDYA[t-1]\n```\n\nWhen |CMO| is near zero the effective smoothing constant collapses and the line barely\nmoves. Optionally the result is smoothed again with a short SMA. A plain SMA is the\nnon-adaptive baseline: equal weight to every bar in the window.\n\n## How traders use it\n\n- Trend direction by slope or by price relative to the line.\n- Volatility bands (VIDYA +/- ATR multiple) to define a flip level for the trend.\n- A fast-to-flat line is itself a \"no trend\" signal.\n\n## Compared with\n\nSMA and EMA have fixed speed. KAMA adapts by efficiency ratio instead of CMO. See\n`concept.momentum-oscillator` for the CMO input and `concept.volume-delta` for pairing\nthe trend with participation.\n\n## Pitfalls\n\n- Parameter sensitivity: a short momentum window makes the speed dial jumpy.\n- Adaptive lines can stay nearly flat for long stretches, then jump after a trend begins.\n- Seeding choice affects the first bars; discard the warm-up.\n\n## FAQ\n\n**Why use |CMO| and not CMO?** Speed should depend on how directional the market is, not on\nwhich direction it points.\n\n**Is it a lagging indicator?** Yes, but the lag shrinks automatically in clean trends.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.alligator",
+    "kind": "concept",
+    "title": "Alligator",
+    "summary": "Three shifted smoothed averages.",
+    "family": "family.trend",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nThe Alligator is a trio of smoothed averages of the bar midpoint, each pushed forward in\ntime: jaw (slow), teeth (medium) and lips (fast). When they are tangled the market is\n\"sleeping\"; when they fan out in order the market is trending.\n\n## How it's calculated\n\n```\nmedian = (high + low) / 2\njaw   = RMA(median, 13) shifted 8 bars\nteeth = RMA(median,  8) shifted 5 bars\nlips  = RMA(median,  5) shifted 3 bars\n```\n\nThe shift means the value shown at time t was computed `shift` bars earlier, so the lines\nuse no future data; they just respond with extra delay.\n\n## How traders use it\n\n- Lines ordered lips > teeth > jaw and widening: uptrend; reversed: downtrend.\n- Intertwined lines: stay out, ranges dominate.\n- As a proximity filter: price must reach the lines before a reversal pattern counts.\n\n## Compared with\n\nA multi-moving-average ribbon has similar logic without the forward shift. See\n`concept.reversal-bar` and `concept.adaptive-ma`.\n\n## Pitfalls\n\n- Heavy lag: by design signals arrive late in trends.\n- Warm-up: the jaw needs 13 bars plus its shift before it exists.\n- Whipsaws in sideways markets despite the \"sleeping\" heuristic.\n\n## FAQ\n\n**Are the shifts repainting?** No; the shift delays the line, it does not peek forward.\n\n**Can I change the lengths?** Yes; the defaults are 13/8/5 and 8/5/3.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.atr",
+    "kind": "concept",
+    "title": "Average True Range",
+    "summary": "Smoothed per-bar price range.",
+    "family": "family.volatility",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nAverage True Range (ATR) answers one question: how far does this market typically move\nin a single bar? It ignores direction and only measures distance, which makes it the\nworkhorse for sizing stops, filtering quiet markets and scaling other indicators.\n\n## How it's calculated\n\nEach bar's true range is the largest of three distances:\n\n```\nTR = max(high - low, |high - prev_close|, |low - prev_close|)\n```\n\nThe gap terms matter: an overnight gap that never trades inside the bar is still range\na stop would have felt. ATR then smooths TR with Wilder's running average (RMA):\n\n```\nATR[t] = (ATR[t-1] * (n - 1) + TR[t]) / n\n```\n\nThe first value is seeded with the plain mean of the first n true ranges.\n\n## How traders use it\n\n- Stop distance: place a stop 1.5 to 3 ATR from entry so normal noise does not trigger it.\n- Position size: risk a fixed amount divided by ATR-based stop distance.\n- Regime filter: skip breakout entries when ATR is far below its own recent average.\n- Band construction: add or subtract a multiple of ATR from a price to get an envelope.\n\n## Compared with\n\n`concept.volatility-range` turns ATR into frozen, stepped bands. Standard deviation\nmeasures dispersion around a mean and reacts more to a single outlier than ATR does.\n\n## Pitfalls\n\n- ATR is in price units, so values are not comparable across instruments; use ATR / price.\n- A long length lags a volatility regime change; a short one is noisy.\n- Needs `n` bars of warm-up; early values are undefined and must not be traded.\n- Gaps inflate ATR for many bars afterwards.\n\n## FAQ\n\n**Which length should I use?** 14 is the convention; 200 gives a slow, structural scale.\n\n**Does ATR predict direction?** No. It only describes size of movement.\n\n**Is Wilder smoothing the same as an EMA?** It is an EMA with alpha = 1/n, so it is slower\nthan the usual 2/(n+1) EMA of the same length.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.breakout",
+    "kind": "concept",
+    "title": "Breakout",
+    "summary": "Closing beyond a pinned level.",
+    "family": "family.support-resistance",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nA breakout is a decisive move beyond a level that previously held price. The belief is\nthat the level's failure releases pent-up orders and the move continues.\n\n## How it's calculated\n\nClose-based break against pinned levels:\n\n```\nbreak_up   : close > r1_prev  and the center did not step on this bar\nbreak_down : close < s1_prev  and the center did not step on this bar\n```\n\nThe level must be the value from before the current bar. With predictive ranges the\nbreakout itself re-centers the range on the same bar; comparing against the freshly\nrecomputed r1 would move the goalposts and the break would never register. Studies must\ntherefore pin the previous bar's levels first. A step event is a second kind of breakout:\nthe center moved a full ATR multiple.\n\n## How traders use it\n\n- Require a trend filter and volume-delta agreement (for example delta >= +30).\n- Stop at the last confirmed swing pivot, or one ATR beyond the pinned level.\n- Target a multiple of risk such as 1.5R.\n\n## Compared with\n\nPullback entries wait for a retest. Channel breakouts (Donchian) use extremes rather than\ndistance bands. See `concept.volatility-range`, `concept.volume-delta` and `concept.r-multiple`.\n\n## Pitfalls\n\n- False breakouts are the norm in ranges; the close requirement reduces but does not\n  remove them.\n- Tick volume in spot FX and gold makes delta filters unreliable.\n- Look-ahead: acting on a close before the bar has closed.\n\n## FAQ\n\n**Why close rather than touch?** Wicks through a level are common; closes are more telling.\n\n**What if price gaps far beyond the level?** The entry price and risk widen; size down.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.elephant-zones",
+    "kind": "concept",
+    "title": "Elephant Zones",
+    "summary": "Session-open percentile support/resistance bands.",
+    "family": "family.support-resistance",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nElephant Zones are session-anchored support and resistance bands. Two support bands (s1, s2)\nsit below the session open and two resistance bands (r1, r2) above it. Each band is the level\nprice plus or minus a half width of half an ATR.\n\n## How it's calculated\n\nA session is one IST day (intraday horizon). Once two or more sessions have completed, the\nlevels use nearest-rank percentiles of past sessions' excursions from their open:\n\n```\ns1 = open - P25(open - session low)     s2 = open - P35(...)\nr1 = open + P63(session high - open)    r2 = open + P74(...)\n```\n\nDuring warm-up (fewer than two completed sessions) the levels come from the session's first\nbar with golden-ratio multiples: anchor = first close, range = first high - low,\ns1/r1 = anchor -/+ 1.618 * range and s2/r2 = anchor -/+ 2.618 * range. All arithmetic is\nDecimal.\n\n## How to read it\n\nA sweep is a bar whose wick pierces the outer edge of the s1 (or r1) band and closes back\ninside. Stops can sit beyond the band with an ATR buffer (see `prim.outer-buffer-stop`).\nLevels only use data up to the current bar: there is no lookahead.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.momentum-oscillator",
+    "kind": "concept",
+    "title": "Momentum Oscillator",
+    "summary": "Bounded or centred momentum.",
+    "family": "family.momentum",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nA momentum oscillator condenses recent price changes into one number that swings around\na neutral level. It tells you how strongly and in which direction price has been moving,\nnot where price is.\n\n## How it's calculated\n\nChande Momentum Oscillator (CMO) over n values:\n\n```\nsu = sum of positive changes     sd = sum of |negative changes|\nCMO = 100 * (su - sd) / (su + sd)       # range -100 .. +100\n```\n\nAwesome Oscillator (AO) is a difference of averages of the bar midpoint:\n\n```\nAO = SMA(median, fast) - SMA(median, slow)      # median = (high + low) / 2\n```\n\nLinear-regression slope is a third variant: the fitted slope of the last n values.\n\n## How traders use it\n\n- Zero-line crosses as a momentum-direction change.\n- Extremes (CMO beyond +/-50) as stretched conditions.\n- Turning points (AO shrinking while still positive) as early warning of fading push.\n- As the speed input to adaptive averages.\n\n## Compared with\n\nRSI scales gains against losses with smoothing; CMO uses raw sums. See `concept.adaptive-ma`\nand `concept.reversal-bar`, which can use an AO turn as a filter.\n\n## Pitfalls\n\n- \"Overbought\" is not a sell signal in a strong trend; the oscillator can stay pinned.\n- Divergences are subjective and only visible in hindsight.\n- Short windows are noisy, long windows lag.\n\n## FAQ\n\n**CMO or RSI?** They agree in direction; CMO is more sensitive since it does not smooth.\n\n**Can AO be used on any timeframe?** Yes, but the 5/34 defaults were designed for daily bars.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.opening-range",
+    "kind": "concept",
+    "title": "Opening Range",
+    "summary": "High/low of a session's first bars.",
+    "family": "family.price-action",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nThe opening range is the high and low of the first N bars of a session (default 3 bars, the\nfirst 15 minutes on 5-minute data). A close beyond it is the opening-range breakout (ORB).\n\n## How it's calculated\n\n```\nor_high = max(high of first N bars)   or_low = min(low of first N bars)\nor_mid  = (or_high + or_low) / 2\n```\n\nSessions roll at the IST date boundary. The range is not exposed until all N bars of the\nsession have been seen, so there is no lookahead: values are null while the window is still\nforming. The breakout detector fires on the first close above or_high and the first close\nbelow or_low in each session, at most once per side per session.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.r-multiple",
+    "kind": "concept",
+    "title": "R-Multiple",
+    "summary": "Reward measured in units of initial risk.",
+    "family": "family.price-action",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nR is the amount risked on a trade: the distance from entry to stop. An R-multiple states\nprofit or loss as a multiple of that unit, so a trade that gains twice what it risked is\n+2R regardless of price level or position size.\n\n## How it's calculated\n\n```\nrisk   = |entry - stop|\ntarget = entry + k * risk        (long, k = reward multiple)\nR      = (exit - entry) / risk   (long; invert sign for shorts)\n```\n\nPosition size follows from the cash you accept to lose per trade:\n`size = risk_cash / risk` in price units.\n\n## How traders use it\n\n- Compare strategies on a common scale.\n- Set targets at fixed multiples such as 1.5R.\n- Compute expectancy: `win_rate * avg_win_R - loss_rate * avg_loss_R`.\n\n## Compared with\n\nPercentage return depends on price level; R depends on the stop. See `concept.atr`\nfor volatility-based stops and `concept.swing-structure` for structure-based stops.\n\n## Pitfalls\n\n- Tiny stops inflate R-multiples; slippage and spread then dominate.\n- Gaps through the stop produce losses worse than -1R.\n- Target multiples fixed in advance can cap trend winners.\n- Costs should be included in realised R.\n\n## FAQ\n\n**What is a good expectancy?** Anything consistently positive after costs, which needs a\nlarge sample to establish.\n\n**Is 1.5R a recommendation?** No, it is a default used by the sample recipe.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.reversal-bar",
+    "kind": "concept",
+    "title": "Reversal Bar",
+    "summary": "Exhaustion bar that closes against the run.",
+    "family": "family.price-action",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nA reversal bar is a single candle that pokes beyond the recent run, then closes back in\nthe opposite half of its own range. It records a failed push and a possible turn.\n\n## How it's calculated\n\nFor a bullish bar, after `lookback` earlier bars made progressively lower highs:\n\n```\nmid = (high + low) / 2\nbullish = close > mid\n          and low < min(low of previous lookback bars)\n          and highs of previous bars strictly descending\n```\n\nThe bearish bar is the mirror image with higher lows. Optionally the bar must reach the\nAlligator (high above the lowest line for a bullish bar) and the Awesome Oscillator must\nbe turning against the prior move. The trigger is the bar's high (bullish) or low (bearish).\n\n## How traders use it\n\n- Entry on a break of the trigger level on the next bar.\n- Stop beyond the extreme of the reversal bar.\n- Combined with a trend filter so only with-trend reversals (pullback ends) are taken.\n\n## Compared with\n\nPin bars and engulfings are looser candle patterns. See `concept.alligator`,\n`concept.trend-pullback` and `concept.swing-structure`.\n\n## Pitfalls\n\n- The signal is known only at bar close; acting inside the bar repaints.\n- Rules here are reconstructed from a public description; volume \"squat\" filters are not\n  implemented.\n- Counter-trend reversal bars in a strong trend fail often.\n\n## FAQ\n\n**How many bars of lookback?** Three is the default; higher values give rarer signals.\n\n**Is the Alligator filter required?** It is on by default, and removable by parameter.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.support-resistance",
+    "kind": "concept",
+    "title": "Support and Resistance",
+    "summary": "Levels price reacts to.",
+    "family": "family.support-resistance",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nSupport and resistance are price levels where past activity suggests buyers or sellers\nwill react again. Levels can come from swing pivots, round numbers, prior highs and\nlows, or distance-based constructions such as predictive ranges.\n\n## How it's calculated\n\nThis library supplies three level sources:\n\n```\nswing pivot    : bar whose high (low) is the max (min) of left + right neighbours\nrange bands    : center +/- n * (ATR * factor / 2), frozen between steps\nrolling extreme: Highest / Lowest over a window\n```\n\nA touch is `low <= support` or `high >= resistance` on the bar; a break is a close beyond\nthe level.\n\n## How traders use it\n\n- Fade first touches in a ranging market.\n- Buy dips into support only when the higher timeframe trend agrees.\n- Treat a decisive close through a level as a regime change or breakout entry.\n\n## Compared with\n\nMoving averages are dynamic levels; pivots and bands are horizontal. See\n`concept.volatility-range`, `concept.swing-structure` and `concept.breakout`.\n\n## Pitfalls\n\n- Levels are zones, not lines: wicks routinely overshoot.\n- A pivot is only confirmed `right` bars late; using it earlier is look-ahead.\n- A level touched many times is weaker, not stronger.\n- Levels that move with the current bar (re-centered ranges) must be pinned beforehand.\n\n## FAQ\n\n**Which source is best?** None dominates; choose one and test it.\n\n**How wide is a zone?** A fraction of ATR is a sensible starting width.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.swing-structure",
+    "kind": "concept",
+    "title": "Swing Structure",
+    "summary": "Confirmed pivots and extremes.",
+    "family": "family.price-action",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nSwing structure reads the market as a sequence of confirmed turning points: higher highs\nand higher lows in an uptrend, lower highs and lower lows in a downtrend. Pivots are the\nraw material; rolling highest and lowest values give the enclosing extremes.\n\n## How it's calculated\n\n```\npivot high at bar i : high[i] is the maximum of bars i-left .. i+right\npivot low  at bar i : low[i]  is the minimum of bars i-left .. i+right\n```\n\nThe pivot becomes known only `right` bars after bar i, when the right-hand window closes.\n`Highest(n)` and `Lowest(n)` are simply the maximum and minimum of the last n values.\n\n## How traders use it\n\n- Stop placement just beyond the last confirmed pivot against the position.\n- Trend definition: sequence of pivot highs and lows.\n- Breakout levels: the highest high of the last n bars.\n\n## Compared with\n\nFractals are pivots with left = right = 2. Zig-zag filters pivots by a minimum size;\npivots here use a fixed window instead. See `concept.support-resistance` and\n`concept.reversal-bar`.\n\n## Pitfalls\n\n- Confirmation delay: signals tied to a pivot are always late by `right` bars.\n- Do not plot a pivot back at bar i and then trade as if it was visible on bar i.\n- Left and right windows trade sensitivity for noise.\n- The most recent swing is always unconfirmed.\n\n## FAQ\n\n**Which left / right?** 5/5 suits swings on intraday charts; use 2/2 for fractals.\n\n**Why is my pivot value empty?** Until `right` bars pass, nothing is confirmed.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.trend-pullback",
+    "kind": "concept",
+    "title": "Trend Pullback",
+    "summary": "Entering with the trend on a dip.",
+    "family": "family.trend",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nA trend pullback is a temporary move against an established trend into a level where\nbuyers (or sellers) tend to re-engage. The idea is to join the trend at a better price\nthan a breakout would give, with a nearby invalidation point.\n\n## How it's calculated\n\nA pullback setup has three parts that this library expresses as detectors:\n\n```\nregime  : N consecutive same-direction center steps (det.pr-trend-regime)\nlocation: bar touches the inner band against the trend (det.pr-zone-touch)\ntrigger : reversal bar closes back with the trend (det.reversal-bar)\n```\n\nEntry is on a break of the reversal bar's extreme, stop beyond the outer band or the bar\nextreme (padded with an ATR fraction), target the opposite inner band.\n\n## How traders use it\n\n- Wait for a trend to prove itself with two or more steps.\n- Enter only when location and trigger agree on the same bar.\n- Skip the trade when the stop distance is too large to give a workable reward ratio.\n\n## Compared with\n\nBreakout entries buy strength; pullback entries buy weakness. See `concept.breakout`,\n`concept.r-multiple` and `concept.reversal-bar`.\n\n## Pitfalls\n\n- The first pullback after a long run is often a trend end rather than a dip.\n- Detectors that use the current bar's re-centered levels will mislabel touches; use\n  pinned previous-bar levels.\n- Strong trends may never pull back, so entry rates are low.\n\n## FAQ\n\n**How deep may a pullback go?** Past the outer band, the thesis is invalid.\n\n**Can this run on any market?** Yes, but the volume-free version suits FX and gold best.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.volatility-range",
+    "kind": "concept",
+    "title": "Volatility Range",
+    "summary": "ATR-stepped, frozen range bands.",
+    "family": "family.volatility",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nA volatility range is a set of levels derived from ATR that holds still until price has\nmoved far enough to justify moving it. Predictive Ranges are the example in this library:\na center line, and inner and outer bands around it, that update in discrete steps rather\nthan following every tick of price.\n\n## How it's calculated\n\n```\nstep   = ATR(length) * factor\ncenter : starts at the source price\nif source - center > step:  center += step   (step up)\nif center - source > step:  center -= step   (step down)\nhold   = step / 2          # refreshed only on a step, otherwise frozen\nr1 = center + hold   r2 = center + 2 * hold\ns1 = center - hold   s2 = center - 2 * hold\n```\n\nAt most one step is taken per bar, even if price jumped several steps. Because the band\nwidth is frozen between steps, levels stay valid for many bars and can be treated as\nhorizontal support and resistance.\n\n## How traders use it\n\n- Treat s1 / r1 as first reaction zones and s2 / r2 as stretched extremes.\n- Count consecutive same-direction center steps as a trend-strength reading.\n- A step in the center line marks that the market covered a full ATR-multiple of distance.\n\n## Compared with\n\nATR bands move with price every bar; these levels do not. Donchian channels use extremes,\nthese use distance. See `concept.atr`, `concept.support-resistance` and `concept.breakout`.\n\n## Pitfalls\n\n- A breakout re-centers the range on the same bar it happens. A study that compares the\n  breakout bar against levels computed with that bar already included will never see the\n  break, so studies must pin the previous bar's levels before updating.\n- The factor and length are very sensitive: a factor of 6 on ATR 200 gives wide, rare steps.\n- Early bars (before ATR has warmed up) have no bands.\n\n## FAQ\n\n**Why one step per bar?** It keeps the line deterministic and stops a gap from teleporting\nthe whole range.\n\n**Does it repaint?** Not on closed bars; levels are a function of data up to that bar only.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "concept.volume-delta",
+    "kind": "concept",
+    "title": "Volume Delta",
+    "summary": "Up-bar versus down-bar volume.",
+    "family": "family.volume",
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## What it is\n\nVolume delta estimates who was more aggressive: buyers or sellers. Without tick-by-tick\ntrade data, bar-level delta labels each bar's whole volume as \"up\" or \"down\" by candle\ndirection and compares the two totals.\n\n## How it's calculated\n\n```\nup_volume   = volume if close > open else 0\ndown_volume = volume if close < open else 0\ndelta_pct (average) = 100 * (up - down) / (total / 2)\ndelta_pct (total)   = 100 * (up - down) / total\n```\n\nAveraging normalises to half the total so a perfectly one-sided window reads +/-200,\nwhereas total normalisation caps at +/-100. Windows can be rolling or reset at an event\nsuch as a trend flip.\n\n## How traders use it\n\n- Confirm a trend: a rising trend with positive delta has participation behind it.\n- Spot absorption: heavy volume without progress in price.\n- Gate breakouts: require a minimum delta (for example +30) before taking one.\n\n## Compared with\n\nOn-balance volume accumulates signed volume without a window. True order-flow delta\nneeds bid/ask classified trades. See `concept.adaptive-ma` and `concept.breakout`.\n\n## Pitfalls\n\n- Data quality: spot FX and gold feeds report tick count, not real volume. Delta from tick\n  volume is a proxy only, so this library refuses real-volume entries on tick sources.\n- Bar-direction classification mislabels bars that open high and close slightly lower on\n  net buying.\n- Normalisation choice changes the scale of every threshold.\n\n## FAQ\n\n**Can I use it on futures and equities?** Yes; those carry real exchange volume.\n\n**Why reset at a flip?** It measures participation in the current move, not the history.\n",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "det.ee-sweep",
+    "kind": "detector",
+    "title": "Elephant Zone Sweep",
+    "summary": "Wick through the s1/r1 band that closes back inside.",
+    "family": "family.support-resistance",
+    "concepts": [
+      "concept.elephant-zones",
+      "concept.support-resistance"
+    ],
+    "depends_on": [
+      "ind.elephant-zones"
+    ],
+    "params": [
+      {
+        "name": "horizon",
+        "type": "enum",
+        "default": "intraday",
+        "description": "session horizon",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "intraday",
+          "weekly_expiry",
+          "monthly_expiry",
+          "commodity_cycle"
+        ]
+      },
+      {
+        "name": "asset_class",
+        "type": "enum",
+        "default": "index",
+        "description": "asset class",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "index",
+          "equity_fno",
+          "commodity",
+          "fx"
+        ]
+      },
+      {
+        "name": "atr_period",
+        "type": "int",
+        "default": 14,
+        "description": "ATR period",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "sl_mode",
+        "type": "enum",
+        "default": "outer_atr_buffer",
+        "description": "stop placement mode",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "tight_center",
+          "outer_edge",
+          "outer_atr_buffer",
+          "percentile_shield"
+        ]
+      },
+      {
+        "name": "sl_buffer_atr",
+        "type": "decimal",
+        "default": "0.25",
+        "description": "ATR buffer beyond the band edge",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "max_sessions",
+        "type": "int",
+        "default": 20,
+        "description": "completed sessions retained",
+        "minimum": "1",
+        "maximum": "500",
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "bull_sweep",
+        "unit": "event",
+        "description": "low pierced the s1 band, close back above its low edge"
+      },
+      {
+        "name": "bear_sweep",
+        "unit": "event",
+        "description": "high pierced the r1 band, close back below its high edge"
+      },
+      {
+        "name": "level",
+        "unit": "price",
+        "description": "swept level (s1 or r1)"
+      }
+    ],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": {
+      "origin": "tantra-strategies T21.2 (sdk/primitives.py)",
+      "reference_url": null,
+      "notes": "",
+      "license_spdx": "MIT",
+      "attribution": "Tantra Labs (2026)",
+      "commercial_use": true
+    },
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "det.orb15-breakout",
+    "kind": "detector",
+    "title": "ORB-15 Breakout",
+    "summary": "First close beyond the opening range per session, once per side.",
+    "family": "family.price-action",
+    "concepts": [
+      "concept.opening-range",
+      "concept.breakout"
+    ],
+    "depends_on": [
+      "ind.opening-range"
+    ],
+    "params": [
+      {
+        "name": "opening_bars",
+        "type": "int",
+        "default": 3,
+        "description": "bars in the opening window",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "atr_band_mult",
+        "type": "decimal",
+        "default": "0.25",
+        "description": "band half width in ATR",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "horizon",
+        "type": "enum",
+        "default": "intraday",
+        "description": "session horizon",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "intraday",
+          "weekly_expiry",
+          "monthly_expiry",
+          "commodity_cycle"
+        ]
+      },
+      {
+        "name": "asset_class",
+        "type": "enum",
+        "default": "index",
+        "description": "asset class",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "index",
+          "equity_fno",
+          "commodity",
+          "fx"
+        ]
+      },
+      {
+        "name": "atr_period",
+        "type": "int",
+        "default": 14,
+        "description": "ATR period",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "break_up",
+        "unit": "event",
+        "description": "first close above or_high this session"
+      },
+      {
+        "name": "break_down",
+        "unit": "event",
+        "description": "first close below or_low this session"
+      },
+      {
+        "name": "level",
+        "unit": "price",
+        "description": "broken range edge"
+      }
+    ],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": {
+      "origin": "tantra-strategies T21.2 (sdk/primitives.py)",
+      "reference_url": null,
+      "notes": "",
+      "license_spdx": "MIT",
+      "attribution": "Tantra Labs (2026)",
+      "commercial_use": true
+    },
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "det.pr-center-step",
+    "kind": "detector",
+    "title": "Predictive Ranges Center Step",
+    "summary": "Fires when the center steps.",
+    "family": "family.volatility",
+    "concepts": [
+      "concept.volatility-range"
+    ],
+    "depends_on": [
+      "ind.predictive-ranges"
+    ],
+    "params": [
+      {
+        "name": "length",
+        "type": "int",
+        "default": 200,
+        "description": "ATR length",
+        "minimum": "2",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "factor",
+        "type": "decimal",
+        "default": "6",
+        "description": "ATR multiplier for the center step",
+        "minimum": "0.1",
+        "maximum": "50",
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "step_up",
+        "unit": "event",
+        "description": "center stepped up"
+      },
+      {
+        "name": "step_down",
+        "unit": "event",
+        "description": "stepped down"
+      },
+      {
+        "name": "center",
+        "unit": "price",
+        "description": "center line"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "det.pr-trend-regime",
+    "kind": "detector",
+    "title": "Predictive Ranges Trend Regime",
+    "summary": "+1 / -1 after `steps` consecutive same-direction center steps.",
+    "family": "family.trend",
+    "concepts": [
+      "concept.volatility-range",
+      "concept.trend-pullback"
+    ],
+    "depends_on": [
+      "ind.predictive-ranges"
+    ],
+    "params": [
+      {
+        "name": "length",
+        "type": "int",
+        "default": 200,
+        "description": "ATR length",
+        "minimum": "2",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "factor",
+        "type": "decimal",
+        "default": "6",
+        "description": "ATR multiplier for the center step",
+        "minimum": "0.1",
+        "maximum": "50",
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      },
+      {
+        "name": "steps",
+        "type": "int",
+        "default": 2,
+        "description": "consecutive steps required",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "regime",
+        "unit": "state",
+        "description": "+1 up, -1 down, 0 neutral"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "det.pr-zone-close-break",
+    "kind": "detector",
+    "title": "Predictive Ranges Zone Close Break",
+    "summary": "Close beyond pinned r1 / s1 on a bar without a center step.",
+    "family": "family.support-resistance",
+    "concepts": [
+      "concept.breakout"
+    ],
+    "depends_on": [
+      "ind.predictive-ranges"
+    ],
+    "params": [
+      {
+        "name": "length",
+        "type": "int",
+        "default": 200,
+        "description": "ATR length",
+        "minimum": "2",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "factor",
+        "type": "decimal",
+        "default": "6",
+        "description": "ATR multiplier for the center step",
+        "minimum": "0.1",
+        "maximum": "50",
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "break_up",
+        "unit": "event",
+        "description": "close above pinned r1"
+      },
+      {
+        "name": "break_down",
+        "unit": "event",
+        "description": "close below pinned s1"
+      },
+      {
+        "name": "level",
+        "unit": "price",
+        "description": "pinned level that broke"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "det.pr-zone-touch",
+    "kind": "detector",
+    "title": "Predictive Ranges Zone Touch",
+    "summary": "Bar low reaches pinned s1 or bar high reaches pinned r1.",
+    "family": "family.support-resistance",
+    "concepts": [
+      "concept.support-resistance",
+      "concept.trend-pullback"
+    ],
+    "depends_on": [
+      "ind.predictive-ranges"
+    ],
+    "params": [
+      {
+        "name": "length",
+        "type": "int",
+        "default": 200,
+        "description": "ATR length",
+        "minimum": "2",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "factor",
+        "type": "decimal",
+        "default": "6",
+        "description": "ATR multiplier for the center step",
+        "minimum": "0.1",
+        "maximum": "50",
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "support_touch",
+        "unit": "event",
+        "description": "low <= pinned s1"
+      },
+      {
+        "name": "resistance_touch",
+        "unit": "event",
+        "description": "high >= pinned r1"
+      },
+      {
+        "name": "s1",
+        "unit": "price",
+        "description": "pinned s1"
+      },
+      {
+        "name": "r1",
+        "unit": "price",
+        "description": "pinned r1"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "det.reversal-bar",
+    "kind": "detector",
+    "title": "Reversal Bar Signal",
+    "summary": "Bullish/bearish reversal bar events.",
+    "family": "family.price-action",
+    "concepts": [
+      "concept.reversal-bar"
+    ],
+    "depends_on": [
+      "ind.reversal-bars"
+    ],
+    "params": [
+      {
+        "name": "lookback",
+        "type": "int",
+        "default": 3,
+        "description": "bars of lower highs / higher lows required",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "require_alligator",
+        "type": "bool",
+        "default": true,
+        "description": "bar must reach the Alligator",
+        "minimum": null,
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "ao_filter",
+        "type": "bool",
+        "default": false,
+        "description": "require Awesome Oscillator turning against the move",
+        "minimum": null,
+        "maximum": null,
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "bullish",
+        "unit": "event",
+        "description": "bullish reversal bar"
+      },
+      {
+        "name": "bearish",
+        "unit": "event",
+        "description": "bearish reversal bar"
+      },
+      {
+        "name": "bull_trigger",
+        "unit": "price",
+        "description": "high of a bullish reversal bar"
+      },
+      {
+        "name": "bear_trigger",
+        "unit": "price",
+        "description": "low of a bearish reversal bar"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "det.vidya-trend-flip",
+    "kind": "detector",
+    "title": "VIDYA Trend Flip",
+    "summary": "Fires on VIDYA trend flips.",
+    "family": "family.trend",
+    "concepts": [
+      "concept.adaptive-ma",
+      "concept.volume-delta"
+    ],
+    "depends_on": [
+      "ind.vidya-trend"
+    ],
+    "params": [
+      {
+        "name": "length",
+        "type": "int",
+        "default": 10,
+        "description": "VIDYA length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "momentum",
+        "type": "int",
+        "default": 20,
+        "description": "CMO momentum window",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "smoothing",
+        "type": "int",
+        "default": 15,
+        "description": "VIDYA smoothing (0 = none)",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "atr_length",
+        "type": "int",
+        "default": 200,
+        "description": "ATR length for the bands",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "band_multiplier",
+        "type": "decimal",
+        "default": "2",
+        "description": "ATR band multiplier",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "normalization",
+        "type": "enum",
+        "default": "average",
+        "description": "delta normalisation",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "average",
+          "total"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "flip_up",
+        "unit": "event",
+        "description": "flipped up"
+      },
+      {
+        "name": "flip_down",
+        "unit": "event",
+        "description": "flipped down"
+      },
+      {
+        "name": "delta_pct",
+        "unit": "percent",
+        "description": "volume delta percent"
+      }
+    ],
+    "inputs": "ohlcv",
+    "volume_quality": "real",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "family.momentum",
+    "kind": "family",
+    "title": "Momentum",
+    "summary": "Speed and acceleration of price changes.",
+    "family": null,
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "Speed and acceleration of price changes.",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "family.price-action",
+    "kind": "family",
+    "title": "Price Action",
+    "summary": "Bar-pattern and swing-structure reading.",
+    "family": null,
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "Bar-pattern and swing-structure reading.",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "family.support-resistance",
+    "kind": "family",
+    "title": "Support Resistance",
+    "summary": "Price levels where reactions or breaks cluster.",
+    "family": null,
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "Price levels where reactions or breaks cluster.",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "family.trend",
+    "kind": "family",
+    "title": "Trend",
+    "summary": "Direction and persistence of price movement.",
+    "family": null,
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "Direction and persistence of price movement.",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "family.volatility",
+    "kind": "family",
+    "title": "Volatility",
+    "summary": "Measures of how far price travels per bar or window.",
+    "family": null,
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "Measures of how far price travels per bar or window.",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "family.volume",
+    "kind": "family",
+    "title": "Volume",
+    "summary": "Participation and order-flow proxies derived from volume.",
+    "family": null,
+    "concepts": [],
+    "depends_on": [],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "Participation and order-flow proxies derived from volume.",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "ind.alligator",
+    "kind": "indicator",
+    "title": "Alligator",
+    "summary": "Jaw, teeth and lips: shifted Wilder averages.",
+    "family": "family.trend",
+    "concepts": [
+      "concept.alligator"
+    ],
+    "depends_on": [
+      "prim.rma"
+    ],
+    "params": [
+      {
+        "name": "jaw",
+        "type": "int",
+        "default": 13,
+        "description": "jaw period",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "teeth",
+        "type": "int",
+        "default": 8,
+        "description": "teeth period",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "lips",
+        "type": "int",
+        "default": 5,
+        "description": "lips period",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "jaw_shift",
+        "type": "int",
+        "default": 8,
+        "description": "jaw shift",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "teeth_shift",
+        "type": "int",
+        "default": 5,
+        "description": "teeth shift",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "lips_shift",
+        "type": "int",
+        "default": 3,
+        "description": "lips shift",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "jaw",
+        "unit": "price",
+        "description": "jaw"
+      },
+      {
+        "name": "teeth",
+        "unit": "price",
+        "description": "teeth"
+      },
+      {
+        "name": "lips",
+        "unit": "price",
+        "description": "lips"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.atr",
+    "kind": "indicator",
+    "title": "Average True Range",
+    "summary": "Wilder-smoothed true range.",
+    "family": "family.volatility",
+    "concepts": [
+      "concept.atr"
+    ],
+    "depends_on": [
+      "prim.true-range",
+      "prim.rma"
+    ],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 14,
+        "description": "ATR length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "atr",
+        "unit": "price",
+        "description": "ATR"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "ATR"
+    ],
+    "related": [
+      "ind.atr-bands"
+    ],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.atr-bands",
+    "kind": "indicator",
+    "title": "ATR Bands",
+    "summary": "Moving price source +/- ATR multiple.",
+    "family": "family.volatility",
+    "concepts": [
+      "concept.atr",
+      "concept.volatility-range"
+    ],
+    "depends_on": [
+      "ind.atr"
+    ],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 14,
+        "description": "ATR length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "multiplier",
+        "type": "decimal",
+        "default": "2",
+        "description": "band multiplier",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "upper",
+        "unit": "price",
+        "description": "upper band"
+      },
+      {
+        "name": "middle",
+        "unit": "price",
+        "description": "middle"
+      },
+      {
+        "name": "lower",
+        "unit": "price",
+        "description": "lower band"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [
+      "ind.predictive-ranges"
+    ],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.awesome-oscillator",
+    "kind": "indicator",
+    "title": "Awesome Oscillator",
+    "summary": "Fast minus slow SMA of median price.",
+    "family": "family.momentum",
+    "concepts": [
+      "concept.momentum-oscillator"
+    ],
+    "depends_on": [
+      "prim.sma"
+    ],
+    "params": [
+      {
+        "name": "fast",
+        "type": "int",
+        "default": 5,
+        "description": "fast period",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "slow",
+        "type": "int",
+        "default": 34,
+        "description": "slow period",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ao",
+        "unit": "price",
+        "description": "oscillator value"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "AO"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.bollinger-bands",
+    "kind": "indicator",
+    "title": "Bollinger Bands",
+    "summary": "SMA +/- standard-deviation bands.",
+    "family": "family.volatility",
+    "concepts": [
+      "concept.volatility-range"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 20,
+        "description": "window length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "deviations",
+        "type": "decimal",
+        "default": "2",
+        "description": "standard-deviation multiplier",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "upper",
+        "unit": "price",
+        "description": "upper band"
+      },
+      {
+        "name": "middle",
+        "unit": "price",
+        "description": "middle"
+      },
+      {
+        "name": "lower",
+        "unit": "price",
+        "description": "lower band"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "BBANDS",
+      "Bollinger"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.cmo",
+    "kind": "indicator",
+    "title": "Chande Momentum Oscillator",
+    "summary": "Up/down momentum scaled to +/-100.",
+    "family": "family.momentum",
+    "concepts": [
+      "concept.momentum-oscillator"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 9,
+        "description": "window length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "cmo",
+        "unit": "percent",
+        "description": "CMO"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "CMO"
+    ],
+    "related": [
+      "ind.vidya"
+    ],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.elephant-zones",
+    "kind": "composite",
+    "title": "Elephant Zones",
+    "summary": "Session-open percentile S/R bands with outer-buffer stops.",
+    "family": "family.support-resistance",
+    "concepts": [
+      "concept.elephant-zones",
+      "concept.support-resistance"
+    ],
+    "depends_on": [
+      "ind.atr",
+      "prim.outer-buffer-stop"
+    ],
+    "params": [
+      {
+        "name": "horizon",
+        "type": "enum",
+        "default": "intraday",
+        "description": "session horizon",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "intraday",
+          "weekly_expiry",
+          "monthly_expiry",
+          "commodity_cycle"
+        ]
+      },
+      {
+        "name": "asset_class",
+        "type": "enum",
+        "default": "index",
+        "description": "asset class",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "index",
+          "equity_fno",
+          "commodity",
+          "fx"
+        ]
+      },
+      {
+        "name": "atr_period",
+        "type": "int",
+        "default": 14,
+        "description": "ATR period",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "sl_mode",
+        "type": "enum",
+        "default": "outer_atr_buffer",
+        "description": "stop placement mode",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "tight_center",
+          "outer_edge",
+          "outer_atr_buffer",
+          "percentile_shield"
+        ]
+      },
+      {
+        "name": "sl_buffer_atr",
+        "type": "decimal",
+        "default": "0.25",
+        "description": "ATR buffer beyond the band edge",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "max_sessions",
+        "type": "int",
+        "default": 20,
+        "description": "completed sessions retained",
+        "minimum": "1",
+        "maximum": "500",
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "s2",
+        "unit": "price",
+        "description": "support 2"
+      },
+      {
+        "name": "s1",
+        "unit": "price",
+        "description": "support 1"
+      },
+      {
+        "name": "r1",
+        "unit": "price",
+        "description": "resistance 1"
+      },
+      {
+        "name": "r2",
+        "unit": "price",
+        "description": "resistance 2"
+      },
+      {
+        "name": "half_width",
+        "unit": "price",
+        "description": "band half width (0.5 ATR)"
+      },
+      {
+        "name": "long_outer_sl",
+        "unit": "price",
+        "description": "stop for a long at the s1 band; null until ATR is ready"
+      },
+      {
+        "name": "short_outer_sl",
+        "unit": "price",
+        "description": "stop for a short at the r1 band; null until ATR is ready"
+      }
+    ],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": {
+      "origin": "tantra-strategies T21.2 (sdk/primitives.py)",
+      "reference_url": null,
+      "notes": "",
+      "license_spdx": "MIT",
+      "attribution": "Tantra Labs (2026)",
+      "commercial_use": true
+    },
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.ema",
+    "kind": "indicator",
+    "title": "Exponential Moving Average",
+    "summary": "Exponentially weighted average seeded with the first value.",
+    "family": "family.trend",
+    "concepts": [
+      "concept.adaptive-ma"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 20,
+        "description": "EMA length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ema",
+        "unit": "price",
+        "description": "EMA"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "EMA"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.opening-range",
+    "kind": "composite",
+    "title": "Opening Range",
+    "summary": "High, low and mid of the first bars of each session (zero lookahead).",
+    "family": "family.price-action",
+    "concepts": [
+      "concept.opening-range"
+    ],
+    "depends_on": [
+      "ind.atr"
+    ],
+    "params": [
+      {
+        "name": "opening_bars",
+        "type": "int",
+        "default": 3,
+        "description": "bars in the opening window",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "atr_band_mult",
+        "type": "decimal",
+        "default": "0.25",
+        "description": "band half width in ATR",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "horizon",
+        "type": "enum",
+        "default": "intraday",
+        "description": "session horizon",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "intraday",
+          "weekly_expiry",
+          "monthly_expiry",
+          "commodity_cycle"
+        ]
+      },
+      {
+        "name": "asset_class",
+        "type": "enum",
+        "default": "index",
+        "description": "asset class",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "index",
+          "equity_fno",
+          "commodity",
+          "fx"
+        ]
+      },
+      {
+        "name": "atr_period",
+        "type": "int",
+        "default": 14,
+        "description": "ATR period",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "or_high",
+        "unit": "price",
+        "description": "opening range high; null until the window completes"
+      },
+      {
+        "name": "or_low",
+        "unit": "price",
+        "description": "opening range low; null until the window completes"
+      },
+      {
+        "name": "or_mid",
+        "unit": "price",
+        "description": "opening range midpoint; null until the window completes"
+      }
+    ],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": {
+      "origin": "tantra-strategies T21.2 (sdk/primitives.py)",
+      "reference_url": null,
+      "notes": "",
+      "license_spdx": "MIT",
+      "attribution": "Tantra Labs (2026)",
+      "commercial_use": true
+    },
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.predictive-ranges",
+    "kind": "composite",
+    "title": "Predictive Ranges",
+    "summary": "ATR-stepped center line with frozen half-ATR bands.",
+    "family": "family.volatility",
+    "concepts": [
+      "concept.volatility-range",
+      "concept.support-resistance"
+    ],
+    "depends_on": [
+      "ind.atr"
+    ],
+    "params": [
+      {
+        "name": "length",
+        "type": "int",
+        "default": 200,
+        "description": "ATR length",
+        "minimum": "2",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "factor",
+        "type": "decimal",
+        "default": "6",
+        "description": "ATR multiplier for the center step",
+        "minimum": "0.1",
+        "maximum": "50",
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "r2",
+        "unit": "price",
+        "description": "upper outer band"
+      },
+      {
+        "name": "r1",
+        "unit": "price",
+        "description": "upper inner band"
+      },
+      {
+        "name": "center",
+        "unit": "price",
+        "description": "stepped center line"
+      },
+      {
+        "name": "s1",
+        "unit": "price",
+        "description": "lower inner band"
+      },
+      {
+        "name": "s2",
+        "unit": "price",
+        "description": "lower outer band"
+      },
+      {
+        "name": "center_step",
+        "unit": "state",
+        "description": "+1 / -1 when the center stepped this bar, else 0"
+      }
+    ],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [
+      "ind.atr-bands"
+    ],
+    "provenance": {
+      "origin": "LuxAlgo \u2014 Predictive Ranges (open-source on TradingView, 2023); clean-room reimplementation for non-commercial research",
+      "reference_url": "https://www.tradingview.com/script/lIdNGLiV-Predictive-Ranges-LuxAlgo/",
+      "notes": "",
+      "license_spdx": "CC-BY-NC-SA-4.0",
+      "attribution": "LuxAlgo (TradingView Predictive Ranges, 2023)",
+      "commercial_use": false
+    },
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.reversal-bars",
+    "kind": "composite",
+    "title": "Reversal Bars",
+    "summary": "Bullish/bearish reversal bars after a run of lower highs or higher lows.",
+    "family": "family.price-action",
+    "concepts": [
+      "concept.reversal-bar",
+      "concept.alligator"
+    ],
+    "depends_on": [
+      "ind.alligator",
+      "ind.awesome-oscillator",
+      "prim.highest",
+      "prim.lowest"
+    ],
+    "params": [
+      {
+        "name": "lookback",
+        "type": "int",
+        "default": 3,
+        "description": "bars of lower highs / higher lows required",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "require_alligator",
+        "type": "bool",
+        "default": true,
+        "description": "bar must reach the Alligator",
+        "minimum": null,
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "ao_filter",
+        "type": "bool",
+        "default": false,
+        "description": "require Awesome Oscillator turning against the move",
+        "minimum": null,
+        "maximum": null,
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "bullish",
+        "unit": "event",
+        "description": "bullish reversal bar"
+      },
+      {
+        "name": "bearish",
+        "unit": "event",
+        "description": "bearish reversal bar"
+      },
+      {
+        "name": "bull_trigger",
+        "unit": "price",
+        "description": "high of a bullish reversal bar"
+      },
+      {
+        "name": "bear_trigger",
+        "unit": "price",
+        "description": "low of a bearish reversal bar"
+      }
+    ],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": {
+      "origin": "Skyrexio \u2014 Bullish/Bearish Reversal Bars",
+      "reference_url": "https://www.tradingview.com/script/AQcWYxYa-Bullish-Bearish-Reversal-Bars-Indicator-Skyrexio/",
+      "notes": "rules reconstructed from the published description; MFI 'squat' filter not implemented",
+      "license_spdx": "MPL-2.0",
+      "attribution": "Skyrexio (TradingView Reversal Bars)",
+      "commercial_use": true
+    },
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.rsi",
+    "kind": "indicator",
+    "title": "Relative Strength Index",
+    "summary": "Wilder RSI scaled to 0-100.",
+    "family": "family.momentum",
+    "concepts": [
+      "concept.momentum-oscillator"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 14,
+        "description": "RSI length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "rsi",
+        "unit": "percent",
+        "description": "RSI"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "RSI"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.vidya",
+    "kind": "indicator",
+    "title": "VIDYA",
+    "summary": "Variable Index Dynamic Average driven by |CMO|.",
+    "family": "family.trend",
+    "concepts": [
+      "concept.adaptive-ma"
+    ],
+    "depends_on": [
+      "ind.cmo"
+    ],
+    "params": [
+      {
+        "name": "length",
+        "type": "int",
+        "default": 10,
+        "description": "base length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "momentum",
+        "type": "int",
+        "default": 20,
+        "description": "CMO window",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "smoothing",
+        "type": "int",
+        "default": 0,
+        "description": "extra smoothing (0 = none)",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "vidya",
+        "unit": "price",
+        "description": "VIDYA"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "VIDYA"
+    ],
+    "related": [
+      "ind.cmo"
+    ],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.vidya-trend",
+    "kind": "composite",
+    "title": "VIDYA Trend with Volume Delta",
+    "summary": "VIDYA with ATR bands, trend flips and volume delta since the flip.",
+    "family": "family.trend",
+    "concepts": [
+      "concept.adaptive-ma",
+      "concept.volume-delta"
+    ],
+    "depends_on": [
+      "ind.vidya",
+      "ind.atr",
+      "ind.volume-delta-pct"
+    ],
+    "params": [
+      {
+        "name": "length",
+        "type": "int",
+        "default": 10,
+        "description": "VIDYA length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "momentum",
+        "type": "int",
+        "default": 20,
+        "description": "CMO momentum window",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "smoothing",
+        "type": "int",
+        "default": 15,
+        "description": "VIDYA smoothing (0 = none)",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "atr_length",
+        "type": "int",
+        "default": 200,
+        "description": "ATR length for the bands",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "band_multiplier",
+        "type": "decimal",
+        "default": "2",
+        "description": "ATR band multiplier",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "normalization",
+        "type": "enum",
+        "default": "average",
+        "description": "delta normalisation",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "average",
+          "total"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "vidya",
+        "unit": "price",
+        "description": "VIDYA line"
+      },
+      {
+        "name": "upper",
+        "unit": "price",
+        "description": "upper ATR band"
+      },
+      {
+        "name": "lower",
+        "unit": "price",
+        "description": "lower ATR band"
+      },
+      {
+        "name": "trend_line",
+        "unit": "price",
+        "description": "active trailing band"
+      },
+      {
+        "name": "trend",
+        "unit": "state",
+        "description": "+1 up, -1 down, 0 undetermined"
+      },
+      {
+        "name": "flipped",
+        "unit": "event",
+        "description": "+1 / -1 on the bar the trend flipped"
+      },
+      {
+        "name": "up_volume",
+        "unit": "volume",
+        "description": "up-bar volume since the flip"
+      },
+      {
+        "name": "down_volume",
+        "unit": "volume",
+        "description": "down-bar volume since the flip"
+      },
+      {
+        "name": "delta_pct",
+        "unit": "percent",
+        "description": "volume delta percent since the flip"
+      }
+    ],
+    "inputs": "ohlcv",
+    "volume_quality": "real",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": {
+      "origin": "BigBeluga \u2014 Volumatic VIDYA",
+      "reference_url": "https://www.tradingview.com/script/llhVjhA5-Volumatic-Variable-Index-Dynamic-Average-BigBeluga/",
+      "notes": "",
+      "license_spdx": "MPL-2.0",
+      "attribution": "BigBeluga (TradingView Volumatic VIDYA)",
+      "commercial_use": true
+    },
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "ind.volume-delta-pct",
+    "kind": "indicator",
+    "title": "Volume Delta Percent",
+    "summary": "Windowed up-minus-down volume as a percentage.",
+    "family": "family.volume",
+    "concepts": [
+      "concept.volume-delta"
+    ],
+    "depends_on": [
+      "prim.up-down-volume"
+    ],
+    "params": [
+      {
+        "name": "window",
+        "type": "int",
+        "default": 20,
+        "description": "bars in window",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "normalization",
+        "type": "enum",
+        "default": "average",
+        "description": "delta normalisation",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "average",
+          "total"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "delta_pct",
+        "unit": "percent",
+        "description": "volume delta percent"
+      }
+    ],
+    "inputs": "ohlcv",
+    "volume_quality": "real",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "prim.highest",
+    "kind": "primitive",
+    "title": "Highest",
+    "summary": "Rolling maximum.",
+    "family": null,
+    "concepts": [
+      "concept.swing-structure"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 14,
+        "description": "window length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "high",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "highest",
+        "unit": "price",
+        "description": "rolling max"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "Donchian high"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "prim.linreg",
+    "kind": "primitive",
+    "title": "Linear Regression",
+    "summary": "Least-squares slope and fitted value.",
+    "family": null,
+    "concepts": [
+      "concept.momentum-oscillator"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 20,
+        "description": "window length",
+        "minimum": "2",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "slope",
+        "unit": "ratio",
+        "description": "slope per bar"
+      },
+      {
+        "name": "fitted",
+        "unit": "price",
+        "description": "fitted value"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "LSMA"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "prim.lowest",
+    "kind": "primitive",
+    "title": "Lowest",
+    "summary": "Rolling minimum.",
+    "family": null,
+    "concepts": [
+      "concept.swing-structure"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 14,
+        "description": "window length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "low",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "lowest",
+        "unit": "price",
+        "description": "rolling min"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "Donchian low"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "prim.outer-buffer-stop",
+    "kind": "primitive",
+    "title": "Outer Buffer Stop",
+    "summary": "Stop placement relative to a zone band (describe-only).",
+    "family": "family.support-resistance",
+    "concepts": [
+      "concept.elephant-zones"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "sl_mode",
+        "type": "enum",
+        "default": "outer_atr_buffer",
+        "description": "stop placement mode",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "tight_center",
+          "outer_edge",
+          "outer_atr_buffer",
+          "percentile_shield"
+        ]
+      },
+      {
+        "name": "buffer_atr",
+        "type": "decimal",
+        "default": "0.25",
+        "description": "ATR buffer beyond the band edge",
+        "minimum": "0",
+        "maximum": null,
+        "choices": []
+      }
+    ],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": {
+      "origin": "tantra-strategies T21.2 (sdk/primitives.py)",
+      "reference_url": null,
+      "notes": "",
+      "license_spdx": "MIT",
+      "attribution": "Tantra Labs (2026)",
+      "commercial_use": true
+    },
+    "body_md": "Stop modes for a trade taken at a zone band:\n\n- `tight_center`: stop just beyond the band centre.\n- `outer_edge`: stop at the outer edge of the band.\n- `outer_atr_buffer`: outer edge plus `buffer_atr` * ATR.\n- `percentile_shield`: wider ATR-percentile based shield.\n\nImplemented by `OuterBufferStopPolicy` in tantra_strategies.sdk.primitives; `ind.elephant-zones` exposes the outer-buffer stops as outputs.",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "prim.rma",
+    "kind": "primitive",
+    "title": "RMA (Wilder)",
+    "summary": "Wilder's smoothed moving average.",
+    "family": null,
+    "concepts": [
+      "concept.atr"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 14,
+        "description": "window length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "rma",
+        "unit": "price",
+        "description": "smoothed value"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "SMMA",
+      "Wilder MA"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "prim.sma",
+    "kind": "primitive",
+    "title": "SMA",
+    "summary": "Simple moving average.",
+    "family": null,
+    "concepts": [
+      "concept.adaptive-ma"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "period",
+        "type": "int",
+        "default": 14,
+        "description": "window length",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "source",
+        "type": "enum",
+        "default": "close",
+        "description": "price source",
+        "minimum": null,
+        "maximum": null,
+        "choices": [
+          "close",
+          "open",
+          "high",
+          "low",
+          "hl2",
+          "hlc3",
+          "ohlc4"
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "sma",
+        "unit": "price",
+        "description": "average"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "Simple Moving Average"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "prim.swing-pivot",
+    "kind": "primitive",
+    "title": "Swing Pivot",
+    "summary": "Pivot high/low confirmed after `right` bars.",
+    "family": null,
+    "concepts": [
+      "concept.swing-structure",
+      "concept.support-resistance"
+    ],
+    "depends_on": [],
+    "params": [
+      {
+        "name": "left",
+        "type": "int",
+        "default": 5,
+        "description": "bars to the left",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      },
+      {
+        "name": "right",
+        "type": "int",
+        "default": 5,
+        "description": "bars to the right",
+        "minimum": "1",
+        "maximum": null,
+        "choices": []
+      }
+    ],
+    "outputs": [
+      {
+        "name": "pivot_high",
+        "unit": "price",
+        "description": "confirmed pivot high"
+      },
+      {
+        "name": "pivot_low",
+        "unit": "price",
+        "description": "confirmed pivot low"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "Fractal"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "prim.true-range",
+    "kind": "primitive",
+    "title": "True Range",
+    "summary": "Per-bar range including the prior close gap.",
+    "family": null,
+    "concepts": [
+      "concept.atr"
+    ],
+    "depends_on": [],
+    "params": [],
+    "outputs": [
+      {
+        "name": "true_range",
+        "unit": "price",
+        "description": "true range"
+      }
+    ],
+    "inputs": "ohlc",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [
+      "TR"
+    ],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "prim.up-down-volume",
+    "kind": "primitive",
+    "title": "Up/Down Volume",
+    "summary": "Splits bar volume by candle direction.",
+    "family": null,
+    "concepts": [
+      "concept.volume-delta"
+    ],
+    "depends_on": [],
+    "params": [],
+    "outputs": [
+      {
+        "name": "up_volume",
+        "unit": "volume",
+        "description": "volume of up bars"
+      },
+      {
+        "name": "down_volume",
+        "unit": "volume",
+        "description": "volume of down bars"
+      }
+    ],
+    "inputs": "ohlcv",
+    "volume_quality": "real",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "",
+    "runnable_step": null,
+    "entry_version": "1.0.0",
+    "computable": true
+  },
+  {
+    "id": "recipe.pr-trend-pullback",
+    "kind": "recipe",
+    "title": "Predictive Ranges Trend Pullback",
+    "summary": "Trade pullbacks to the inner band in a stepping trend, confirmed by a reversal bar.",
+    "family": "family.trend",
+    "concepts": [
+      "concept.trend-pullback",
+      "concept.r-multiple",
+      "concept.support-resistance"
+    ],
+    "depends_on": [
+      "det.pr-trend-regime",
+      "det.pr-zone-touch",
+      "det.reversal-bar",
+      "ind.atr"
+    ],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## Rules\n\n| Step | Long | Short |\n|---|---|---|\n| Filter | `det.pr-trend-regime` = +1 (steps=2) | = -1 |\n| Trigger | `det.pr-zone-touch` support_touch AND `det.reversal-bar` bullish, same bar | resistance_touch AND bearish |\n| Entry | break above `bull_trigger` on the next bar | break below `bear_trigger` |\n| Stop | below pinned s2, or bar low - buffer * ATR, whichever is lower | mirror |\n| Target | r1 of the active range | s1 |\n\nImplementation: `tantra_strategies.strategies.predictive_ranges.PrTrendPullbackStrategy`.\n",
+    "runnable_step": "signal.pr_trend_pullback",
+    "entry_version": "1.0.0",
+    "computable": false
+  },
+  {
+    "id": "recipe.pr-vidya-breakout",
+    "kind": "recipe",
+    "title": "Predictive Ranges VIDYA Breakout",
+    "summary": "Breakouts through pinned range levels filtered by VIDYA trend and volume delta.",
+    "family": "family.support-resistance",
+    "concepts": [
+      "concept.breakout",
+      "concept.r-multiple"
+    ],
+    "depends_on": [
+      "ind.vidya-trend",
+      "det.pr-zone-close-break",
+      "det.pr-center-step",
+      "prim.swing-pivot",
+      "ind.atr"
+    ],
+    "params": [],
+    "outputs": [],
+    "inputs": "none",
+    "volume_quality": "none",
+    "determinism": "closed-bar-stable",
+    "aliases": [],
+    "related": [],
+    "provenance": null,
+    "body_md": "## Rules\n\n| Step | Long | Short |\n|---|---|---|\n| Filter | `ind.vidya-trend` trend = +1 AND delta_pct >= +30 (normalization average) | -1 and <= -30 |\n| Trigger | `det.pr-zone-close-break` break_up (pinned r1) or `det.pr-center-step` step_up | break_down / step_down |\n| Stop | last confirmed `prim.swing-pivot` low, else pinned level - 1 * ATR | mirror |\n| Target | 1.5R | 1.5R |\n\nImplementation: `tantra_strategies.strategies.predictive_ranges.PrVidyaBreakoutStrategy`.\n",
+    "runnable_step": "signal.pr_vidya_breakout",
+    "entry_version": "1.0.0",
+    "computable": false
+  }
+]

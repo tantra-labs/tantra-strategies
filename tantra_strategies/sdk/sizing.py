@@ -6,6 +6,8 @@
    (``sip_budget = lots * sum(prices)``, ``per_stock = sip_budget / basket_size``,
    ``qty_i = floor(per_stock / price_i)``), with optional residual cash sweep and
    sells-before-buys portfolio rebalancing (including ``lots=0`` cashless rebalances).
+3. ``prune_unaffordable_first_sip`` (gap 0021): permanently drop stocks whose Day-1
+   price exceeds the equal-weight per-stock target.
 """
 
 from __future__ import annotations
@@ -44,6 +46,30 @@ def risk_per_trade_qty(
     if quantity * entry > cap_notional:
         quantity = _floor_lots((cap_notional / entry).to_integral_value(rounding=ROUND_DOWN), lot)
     return quantity
+
+
+def prune_unaffordable_first_sip(
+    prices: Mapping[str, Decimal],
+    *,
+    pool_cash: Decimal,
+    lots: Decimal | int | str,
+) -> tuple[dict[str, Decimal], tuple[str, ...]]:
+    """Drop symbols whose Day-1 price exceeds ``(pool_cash + trial_sip) / N``.
+
+    Never drops all symbols: if every symbol exceeds target, keeps all ``prices``.
+    """
+    cleaned = _validate_prices(prices)
+    lots_dec = _to_decimal(lots)
+    if not lots_dec.is_finite() or lots_dec < 0:
+        raise ValueError(f"lots must be non-negative, got {lots}")
+    cash_dec = _to_decimal(pool_cash)
+    trial_sip = sum(cleaned.values(), Decimal(0)) * lots_dec
+    trial_target = (cash_dec + trial_sip) / Decimal(len(cleaned))
+    dropped = tuple(sym for sym in sorted(cleaned) if cleaned[sym] > trial_target)
+    if 0 < len(dropped) < len(cleaned):
+        kept = {sym: px for sym, px in cleaned.items() if sym not in dropped}
+        return kept, dropped
+    return cleaned, ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,6 +334,7 @@ __all__ = [
     "EqualWeightRebalancePlan",
     "FillCostFn",
     "equal_weight_lot_sip_plan",
+    "prune_unaffordable_first_sip",
     "rebalance_equal_weight_lot_pool",
     "risk_per_trade_qty",
 ]

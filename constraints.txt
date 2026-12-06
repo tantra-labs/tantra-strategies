@@ -1,0 +1,8 @@
+# Reproducible CI/dev constraints for tantra-strategies (gap 0017)
+tantra==0.1.0
+pydantic==2.14.4
+tantra-data==0.1.0
+pytest==9.2.0
+ruff==0.17.6
+mypy==2.4.1
+jsonschema==4.26.0

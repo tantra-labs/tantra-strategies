@@ -1,16 +1,21 @@
 """StrategyManifest: a versioned sidecar describing one production strategy.
 
-Phase 1 of plan 0001. Each ``manifests/strategies/*.toml`` file names the
-strategy class, the parameter defaults/bounds it was validated against, its
+Phase 1 of plan 0001 & gap 0015. Each ``manifests/strategies/*.toml`` file names
+the strategy class, the parameter defaults/bounds it was validated against, its
 target instruments, and its capital allocation (an absolute ``Money`` amount or
-a portfolio weight). The runtime consumption path (``tantra-runtime-backtest``
-``catalog.rs`` / ``engine.rs``) is cross-referenced but not modified here.
+a portfolio weight). Promotion steps bind SHA-256 digests of the strategy
+source file and canonical parameters so post-promotion mutations are rejected.
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+import importlib.metadata
+import inspect
+import json
 import tomllib
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -21,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from tantra_strategies.manifest.params import ParameterSpec
 from tantra_strategies.manifest.version import (
     PROMOTION_ORDER,
+    ManifestError,
     PromotionRecord,
     PromotionStatus,
     evidence_prefix,
@@ -28,6 +34,13 @@ from tantra_strategies.manifest.version import (
 )
 from tantra_strategies.sdk.parameter import Parameter
 from tantra_strategies.sdk.strategy import Strategy
+
+
+def _pkg_version(name: str, default: str = "0.1.0") -> str:
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return default
 
 
 class InstrumentSelector(BaseModel):
@@ -97,11 +110,18 @@ class StrategyManifest(BaseModel):
     promotion_status: PromotionStatus = PromotionStatus.DRAFT
     promotion_evidence: list[PromotionRecord] = Field(default_factory=list)
 
-    # -- strategy class interop ---------------------------------------------
+    # -- strategy class interop (R2) ----------------------------------------
     @property
     def strategy_class(self) -> type[Strategy]:
         module_name, _, class_name = self.strategy.partition(":")
-        return getattr(importlib.import_module(module_name), class_name)
+        try:
+            module = importlib.import_module(module_name)
+            cls = getattr(module, class_name)
+        except Exception as exc:
+            raise ManifestError(f"cannot resolve strategy {self.strategy!r}: {exc}") from exc
+        if not isinstance(cls, type) or not issubclass(cls, Strategy):
+            raise ManifestError(f"strategy {self.strategy!r} must resolve to a Strategy subclass")
+        return cls
 
     def instantiate(self, **overrides: object) -> Strategy:
         """Build a strategy instance with this version's parameter defaults."""
@@ -132,7 +152,42 @@ class StrategyManifest(BaseModel):
                 errors.append(f"parameter {name!r}: {exc}")
         return errors
 
-    # -- promotion workflow (Phase 3) ---------------------------------------
+    # -- digest & promotion workflow (Phase 3 & gap 0015) -------------------
+    def compute_code_digest(self) -> str:
+        """SHA-256 hex digest of the resolved strategy implementation source file."""
+        cls = self.strategy_class
+        src_file = inspect.getsourcefile(cls)
+        if src_file is None:
+            raise ManifestError(f"cannot locate source file for {self.strategy!r}")
+        data = Path(src_file).read_bytes()
+        return hashlib.sha256(data).hexdigest()
+
+    def compute_params_digest(self) -> str:
+        """Canonical JSON SHA-256 hex digest of declared manifest parameters."""
+        payload = {
+            name: spec.model_dump(mode="json") for name, spec in sorted(self.parameters.items())
+        }
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def verify_promotion_evidence(self) -> None:
+        """Verify all recorded promotion evidence matches current code & parameters."""
+        if not self.promotion_evidence:
+            return
+        cur_code = self.compute_code_digest()
+        cur_params = self.compute_params_digest()
+        for record in self.promotion_evidence:
+            if record.params_digest and record.params_digest != cur_params:
+                raise ManifestError(
+                    f"params_digest mismatch on {record.status.value} evidence "
+                    f"({record.evidence_ref})"
+                )
+            if record.code_digest and record.code_digest != cur_code:
+                raise ManifestError(
+                    f"code_digest mismatch on {record.status.value} evidence "
+                    f"({record.evidence_ref})"
+                )
+
     def promote(
         self,
         status: PromotionStatus,
@@ -140,13 +195,19 @@ class StrategyManifest(BaseModel):
         *,
         note: str = "",
         at: datetime | None = None,
+        clock: Callable[[], datetime] | None = None,
+        data_snapshot: str | None = None,
+        result_digest: str | None = None,
+        seed: int | None = None,
     ) -> None:
         """Advance ``promotion_status`` one stage along draft->backtested->paper->live.
 
         Promotions must move exactly one stage forward and, past ``draft``, must
         carry an evidence reference prefixed for the target status
-        (``backtest:``, ``paper:``, or ``live:``).
+        (``backtest:``, ``paper:``, or ``live:``). Any existing evidence digests
+        must still match current code and parameters before promoting further.
         """
+        self.verify_promotion_evidence()
         current = PROMOTION_ORDER.index(self.promotion_status)
         target = PROMOTION_ORDER.index(status)
         if target != current + 1:
@@ -159,12 +220,20 @@ class StrategyManifest(BaseModel):
             raise ValueError(
                 f"promotion to {status.value} requires evidence_ref starting with {prefix!r}"
             )
+        recorded_at = at if at is not None else (clock() if clock is not None else utc_now())
         self.promotion_evidence.append(
             PromotionRecord(
                 status=status,
                 evidence_ref=evidence_ref,
-                recorded_at=at if at is not None else utc_now(),
+                recorded_at=recorded_at,
                 note=note,
+                code_digest=self.compute_code_digest(),
+                params_digest=self.compute_params_digest(),
+                data_snapshot=data_snapshot,
+                result_digest=result_digest,
+                seed=seed,
+                tantra_version=_pkg_version("tantra"),
+                tantra_strategies_version=_pkg_version("tantra-strategies"),
             )
         )
         self.promotion_status = status

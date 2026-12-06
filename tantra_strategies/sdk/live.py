@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from datetime import date
 from decimal import Decimal
 from typing import Protocol, runtime_checkable
 
@@ -28,6 +29,14 @@ from tantra_strategies.sdk.portfolio import (
     PortfolioUnavailable,
 )
 from tantra_strategies.sdk.tick import Tick
+from tantra_strategies.sdk.universe import (
+    ClassificationUnavailable,
+    InstrumentClassification,
+    ScreenQuery,
+    ScreenResult,
+    ScreenUnavailable,
+    UniverseUnavailable,
+)
 
 
 @runtime_checkable
@@ -142,6 +151,24 @@ class LiveContext:
         raise OptionsUnavailable(
             f"no options feed wired for {instrument} expiry={expiry}; "
             "tracked by tantra-data/docs/gaps/0016"
+        )
+
+    def universe(self, name: str, as_of: date | None = None) -> list[str]:
+        raise UniverseUnavailable(
+            f"no universe feed wired for {name!r} (as_of={as_of}); "
+            "tracked by tantra-data/docs/gaps/0009"
+        )
+
+    def classification(self, instrument: str) -> InstrumentClassification:
+        raise ClassificationUnavailable(
+            f"no classification feed wired for {instrument!r}; "
+            "tracked by tantra-data/docs/plans/0002"
+        )
+
+    def screen(self, query: str | ScreenQuery) -> ScreenResult:
+        key = query if isinstance(query, str) else query.key()
+        raise ScreenUnavailable(
+            f"no screener feed wired for {key!r}; tracked by tantra-data/docs/plans/0010"
         )
 
     def _port(self) -> PortfolioPort:

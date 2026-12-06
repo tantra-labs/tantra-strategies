@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from decimal import Decimal
+from datetime import date
+from decimal import ROUND_DOWN, Decimal
 
 from tantra_strategies.sdk.bar import Bar
 from tantra_strategies.sdk.context import StrategyContext
@@ -24,9 +25,16 @@ from tantra_strategies.sdk.order import (
     OrderSide,
     OrderType,
 )
+from tantra_strategies.sdk.parameter import Parameter
 from tantra_strategies.sdk.portfolio import CashFlowEvent, PortfolioBaseline, PortfolioUnavailable
 from tantra_strategies.sdk.stop_protection import StopProtection, StopUpdate, TrailMode
 from tantra_strategies.sdk.tick import Tick
+from tantra_strategies.sdk.trade_plan import TradeAction, TradeActionKind
+from tantra_strategies.sdk.universe import (
+    InstrumentClassification,
+    ScreenQuery,
+    ScreenResult,
+)
 
 
 class IndicatorRegistry:
@@ -85,16 +93,22 @@ class Strategy:
     """Base class for Tantra strategies.
 
     Lifecycle hooks (Jesse-style): ``on_start``, ``on_bar``, ``on_tick``,
-    ``on_order_event``, ``on_stop_update``, ``on_stop``. Orders are authored
-    through ``self.buy`` / ``self.sell`` or ``self.submit``; indicators are
-    declared in ``on_start`` via ``self.indicators``.
+    ``on_order_event``, ``on_stop_update``, ``on_trade_action``,
+    ``on_rebalance``, ``on_cashflow``, ``on_stop``. Orders are authored
+    through ``self.buy`` / ``self.sell`` / ``self.partial_exit`` or
+    ``self.submit``; indicators are declared in ``on_start`` via
+    ``self.indicators``.
     """
 
     def __init__(self, **overrides: object) -> None:
         self._context: StrategyContext | None = None
         self._indicators = IndicatorRegistry()
         self._logger = logging.getLogger(f"{type(self).__module__}.{type(self).__name__}")
+        cls = type(self)
         for name, value in overrides.items():
+            descriptor = getattr(cls, name, None)
+            if not isinstance(descriptor, Parameter):
+                raise ValueError(f"unknown strategy parameter {name!r} for {cls.__name__}")
             setattr(self, name, value)
 
     # -- lifecycle hooks (overridable) -------------------------------------
@@ -103,6 +117,8 @@ class Strategy:
     def on_tick(self, tick: Tick) -> None: ...
     def on_order_event(self, event: OrderEvent) -> None: ...
     def on_stop_update(self, event: StopUpdate) -> None: ...
+    def on_trade_action(self, action: TradeAction) -> None: ...
+    def on_rebalance(self, universe_snapshot: Sequence[str]) -> None: ...
     def on_stop(self) -> None: ...
     def on_cashflow(self, event: CashFlowEvent) -> None: ...
 
@@ -134,6 +150,47 @@ class Strategy:
                 tag="strategy.sell",
             )
         )
+
+    def partial_exit(
+        self,
+        instrument: str,
+        position_side: OrderSide,
+        fraction: Decimal | int | str,
+        *,
+        limit_price: Decimal | None = None,
+    ) -> OrderEvent:
+        """Close ``fraction`` in ``(0, 1]`` of the current open position in ``instrument``."""
+        frac = fraction if isinstance(fraction, Decimal) else Decimal(str(fraction))
+        if not frac.is_finite() or frac <= 0 or frac > 1:
+            raise ValueError(f"partial_exit fraction must be in (0, 1], got {fraction}")
+        held = abs(self.position(instrument))
+        if held <= 0:
+            raise ValueError(f"partial_exit: no open position in {instrument}")
+        qty = (held * frac).to_integral_value(rounding=ROUND_DOWN)
+        if qty <= 0:
+            qty = held * frac
+        exit_side = OrderSide.SELL if position_side is OrderSide.BUY else OrderSide.BUY
+        event = self.submit(
+            OrderRequest(
+                instrument=instrument,
+                side=exit_side,
+                quantity=qty,
+                order_type=OrderType.MARKET if limit_price is None else OrderType.LIMIT,
+                limit_price=limit_price,
+                tag="strategy.partial_exit",
+            )
+        )
+        self.on_trade_action(
+            TradeAction(
+                instrument=instrument,
+                kind=TradeActionKind.PARTIAL_EXIT,
+                side=exit_side,
+                quantity=event.filled_quantity,
+                price=event.price,
+                reason="partial_exit",
+            )
+        )
+        return event
 
     def bracket(
         self,
@@ -197,8 +254,28 @@ class Strategy:
     def cash(self) -> Decimal:
         return self._require_context().cash()
 
+    def equity(self) -> Decimal:
+        """Mark-to-market account equity (cash + open positions valued at current price)."""
+        context = self._require_context()
+        total = context.cash()
+        positions = getattr(context, "_positions", None)
+        if isinstance(positions, dict):
+            for inst, qty in positions.items():
+                if qty != 0:
+                    total += Decimal(qty) * context.current_price(str(inst))
+        return total
+
     def portfolio_baseline(self) -> PortfolioBaseline:
         return self._require_context().portfolio_baseline()
+
+    def universe(self, name: str, as_of: date | None = None) -> list[str]:
+        return self._require_context().universe(name, as_of=as_of)
+
+    def classification(self, instrument: str) -> InstrumentClassification:
+        return self._require_context().classification(instrument)
+
+    def screen(self, query: str | ScreenQuery) -> ScreenResult:
+        return self._require_context().screen(query)
 
     def stop_loss(
         self,
@@ -231,10 +308,28 @@ class Strategy:
         atr: Decimal | None = None,
         extreme: Decimal | None = None,
         swing_level: Decimal | None = None,
+        entry_price: Decimal | None = None,
+        current_price: Decimal | None = None,
+        instrument: str | None = None,
     ) -> StopProtection:
-        """Return the updated StopProtection after trailing (ATR or SWING)."""
+        """Return the updated StopProtection after trailing (ATR or SWING).
+
+        When ``entry_price`` and ``current_price`` are provided and
+        ``stop.activation_after_r > 0``, trailing remains inactive until
+        unrealized favorable excursion reaches ``activation_after_r * 1R``.
+        """
         if stop.trail is TrailMode.OFF:
             return stop
+        if entry_price is not None and current_price is not None and stop.activation_after_r > 0:
+            one_r = abs(entry_price - stop.sl)
+            if one_r > 0:
+                progress_r = (
+                    (current_price - entry_price)
+                    if side is OrderSide.BUY
+                    else (entry_price - current_price)
+                ) / one_r
+                if progress_r < stop.activation_after_r:
+                    return stop
         if stop.trail is TrailMode.ATR:
             if atr is None or extreme is None:
                 raise ValueError("ATR trail requires atr and extreme")
@@ -256,6 +351,17 @@ class Strategy:
                 new_sl = max(stop.sl, swing_level)
             else:
                 new_sl = min(stop.sl, swing_level)
+        if new_sl != stop.sl and instrument is not None:
+            self.on_trade_action(
+                TradeAction(
+                    instrument=instrument,
+                    kind=TradeActionKind.STOP_UPDATED,
+                    side=side,
+                    new_stop=new_sl,
+                    old_stop=stop.sl,
+                    reason="trail_stop",
+                )
+            )
         return StopProtection(
             sl=new_sl,
             trail=stop.trail,
@@ -289,8 +395,6 @@ class Strategy:
         return self._logger
 
     # -- harness ------------------------------------------------------------
-    # gap 0001 (tantra-strategies/docs/gaps/0001-*): tick dispatch entry point.
-    # gap 0002 (tantra-strategies/docs/gaps/0002-*): live/feed-backed context seam.
     def run(
         self,
         context: StrategyContext,

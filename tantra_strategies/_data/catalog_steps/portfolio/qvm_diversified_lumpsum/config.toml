@@ -1,0 +1,5 @@
+name = "qvm_diversified_lumpsum"
+symbol = "NSE:NIFTY50-INDEX"
+exchange = "NSE"
+
+[params]

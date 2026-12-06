@@ -1,0 +1,14 @@
+name = "alpha30_equal_weight_lot_sip"
+symbol = "NSE:NIFTY50-INDEX"
+exchange = "NSE"
+
+[params]
+universe = "nifty200_alpha_30"
+lots = 2
+sip_period = "1m"
+no_of_sip = -1
+sip_duration_days = -1
+initial_capital = 0
+sweep_residual = 1
+rebalance_after_sip = 1
+ignore_unaffordable = 1

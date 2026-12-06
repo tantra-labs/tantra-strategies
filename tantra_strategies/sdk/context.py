@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
-from collections.abc import Sequence
-from decimal import Decimal
-from typing import Protocol, runtime_checkable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from typing import Any, Protocol, runtime_checkable
 
 from tantra_strategies.sdk.bar import Bar
 from tantra_strategies.sdk.idempotency import ClientOrderIdAllocator, RecentOrderIds
@@ -19,6 +22,16 @@ from tantra_strategies.sdk.order import (
 )
 from tantra_strategies.sdk.portfolio import CashFlowEvent, PortfolioBaseline
 from tantra_strategies.sdk.tick import Tick
+from tantra_strategies.sdk.universe import (
+    ClassificationUnavailable,
+    InstrumentClassification,
+    ScreenQuery,
+    ScreenResult,
+    ScreenUnavailable,
+    UniverseUnavailable,
+)
+
+SimFillCostFn = Callable[[Any, Decimal, Decimal], Any]
 
 
 class LevelsUnavailable(RuntimeError):
@@ -29,12 +42,38 @@ class OptionsUnavailable(RuntimeError):
     """Option-chain snapshot unavailable. Upstream: tantra-data gap 0016."""
 
 
+@dataclass(frozen=True, slots=True)
+class InstrumentSpec:
+    """Tick and lot granularity for deterministic simulation (gap 0018)."""
+
+    tick_size: Decimal
+    lot_size: Decimal = Decimal(1)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.tick_size, Decimal):
+            object.__setattr__(self, "tick_size", Decimal(str(self.tick_size)))
+        if not isinstance(self.lot_size, Decimal):
+            object.__setattr__(self, "lot_size", Decimal(str(self.lot_size)))
+        if self.tick_size <= 0:
+            raise ValueError("tick_size must be positive")
+        if self.lot_size <= 0:
+            raise ValueError("lot_size must be positive")
+
+    def round_limit_price(self, price: Decimal, side: OrderSide) -> Decimal:
+        rounding = ROUND_FLOOR if side is OrderSide.BUY else ROUND_CEILING
+        return (price / self.tick_size).to_integral_value(rounding=rounding) * self.tick_size
+
+    def round_stop_price(self, price: Decimal, side: OrderSide) -> Decimal:
+        rounding = ROUND_FLOOR if side is OrderSide.SELL else ROUND_CEILING
+        return (price / self.tick_size).to_integral_value(rounding=rounding) * self.tick_size
+
+
 @runtime_checkable
 class StrategyContext(Protocol):
     """The execution environment a strategy runs against (sim or live).
 
-    Level-map and options-context surfaces degrade honestly: sim contexts are
-    seedable; live contexts raise ``LevelsUnavailable`` / ``OptionsUnavailable``
+    Level-map, options, universe, classification, and screen surfaces degrade
+    honestly: sim contexts are seedable; live contexts raise ``*Unavailable``
     when no feed is wired.
 
     ``cancel`` / ``open_orders`` are optional capabilities, not part of this
@@ -49,14 +88,31 @@ class StrategyContext(Protocol):
     def options_snapshot(self, instrument: str, expiry: str | None = None) -> OptionsSnapshot: ...
     def cash(self) -> Decimal: ...
     def portfolio_baseline(self) -> PortfolioBaseline: ...
+    def universe(self, name: str, as_of: date | None = None) -> list[str]: ...
+    def classification(self, instrument: str) -> InstrumentClassification: ...
+    def screen(self, query: str | ScreenQuery) -> ScreenResult: ...
+
+
+def _eval_cost(
+    cost_fn: SimFillCostFn, side: OrderSide, quantity: Decimal, price: Decimal
+) -> Decimal:
+    raw = cost_fn(side, quantity, price)
+    amt = getattr(raw, "amount", raw)
+    return amt if isinstance(amt, Decimal) else Decimal(str(amt))
 
 
 class SimulatedContext:
-    """Deterministic offline execution context.
+    """Deterministic offline execution context (logic-test only).
 
+    Logic-test only: bars fill deterministically without live exchange depth or
+    latency; production runs execute against ``tantra-exec`` / ``tantra-runtime``.
     Market orders fill immediately at the current bar's close. Plain limit
     orders fill when the close has already crossed the limit, otherwise they
-    rest and are re-checked on every subsequent bar's close.
+    rest and are re-checked on every subsequent bar's close. When an
+    :class:`InstrumentSpec` is seeded, limit and stop prices are rounded to
+    ``tick_size``; when ``fill_cost_fn`` is provided (for instance from
+    ``tantra.backtest.resolve_fill_costs``), statutory/brokerage costs are
+    deducted from cash and accumulated in ``total_fees``.
 
     ``STOP_MARKET`` orders and any order carrying an ``oco_group`` are filled
     intrabar against the bar range: a sell stop fills at ``min(open, stop)``
@@ -71,7 +127,11 @@ class SimulatedContext:
     """
 
     def __init__(
-        self, logger: logging.Logger | None = None, *, strategy_id: str = "default"
+        self,
+        logger: logging.Logger | None = None,
+        *,
+        strategy_id: str = "default",
+        fill_cost_fn: SimFillCostFn | None = None,
     ) -> None:
         self._allocator = ClientOrderIdAllocator(strategy_id)
         self._recent = RecentOrderIds()
@@ -79,14 +139,18 @@ class SimulatedContext:
         self._prices: dict[str, Decimal] = {}
         self._positions: dict[str, Decimal] = {}
         self._resting: list[tuple[str, OrderRequest]] = []
-        # OCO groups with a filled leg: later legs of the group are cancelled on
-        # submit so a bracket can never leave an orphaned leg resting.
         self._closed_groups: set[str] = set()
         self._outbox: list[OrderEvent] = []
         self._cash = Decimal(0)
         self._baseline = PortfolioBaseline()
         self._level_map: LevelMap | None = None
         self._options: dict[tuple[str, str | None], OptionsSnapshot] = {}
+        self._instrument_specs: dict[str, InstrumentSpec] = {}
+        self._universes: dict[str, list[tuple[date | None, tuple[str, ...]]]] = {}
+        self._classifications: dict[str, InstrumentClassification] = {}
+        self._screens: dict[str, ScreenResult] = {}
+        self._fill_cost_fn = fill_cost_fn
+        self.total_fees = Decimal(0)
         self.events: list[OrderEvent] = []
         self.orders: list[OrderRequest] = []
         self.undelivered_cashflows: list[CashFlowEvent] = []
@@ -123,6 +187,28 @@ class SimulatedContext:
         """Seed an options snapshot, keyed by (instrument, expiry)."""
         self._options[(snapshot.instrument, snapshot.expiry)] = snapshot
 
+    def seed_instrument_spec(self, instrument: str, spec: InstrumentSpec) -> None:
+        """Seed tick/lot specification used to quantize order prices."""
+        self._instrument_specs[instrument] = spec
+
+    def seed_universe(
+        self, name: str, symbols: Sequence[str], *, as_of: date | None = None
+    ) -> None:
+        """Seed a point-in-time index/basket membership snapshot."""
+        entries = self._universes.setdefault(name, [])
+        entries = [(d, syms) for d, syms in entries if d != as_of]
+        entries.append((as_of, tuple(symbols)))
+        entries.sort(key=lambda item: date.min if item[0] is None else item[0])
+        self._universes[name] = entries
+
+    def seed_classification(self, classification: InstrumentClassification) -> None:
+        """Seed sector/industry/cap-bucket metadata for an instrument."""
+        self._classifications[classification.instrument] = classification
+
+    def seed_screen(self, key: str, result: ScreenResult) -> None:
+        """Seed a preset or query screen result."""
+        self._screens[key] = result
+
     def seed_cash(self, amount: Decimal) -> None:
         """Set the starting cash balance."""
         self._cash = amount
@@ -136,10 +222,7 @@ class SimulatedContext:
         self._cash += event.amount
 
     def cash(self) -> Decimal:
-        """Cash balance. May go negative: fills are never rejected for lack of cash.
-
-        Fees/slippage are covered by gap 0018.
-        """
+        """Cash balance. May go negative: fills are never rejected for lack of cash."""
         return self._cash
 
     def portfolio_baseline(self) -> PortfolioBaseline:
@@ -161,6 +244,62 @@ class SimulatedContext:
             )
         return snapshot
 
+    def universe(self, name: str, as_of: date | None = None) -> list[str]:
+        entries = self._universes.get(name)
+        if not entries:
+            raise UniverseUnavailable(
+                f"no universe seeded for {name!r}; tracked by tantra-data/docs/gaps/0009"
+            )
+        if as_of is None:
+            return list(entries[-1][1])
+        eligible = [syms for d, syms in entries if d is None or d <= as_of]
+        if not eligible:
+            raise UniverseUnavailable(
+                f"no universe snapshot for {name!r} as of {as_of.isoformat()}"
+            )
+        return list(eligible[-1])
+
+    def classification(self, instrument: str) -> InstrumentClassification:
+        cls_ = self._classifications.get(instrument)
+        if cls_ is None:
+            raise ClassificationUnavailable(
+                f"no classification seeded for {instrument!r}; "
+                "tracked by tantra-data/docs/plans/0002"
+            )
+        return cls_
+
+    def screen(self, query: str | ScreenQuery) -> ScreenResult:
+        key = query if isinstance(query, str) else query.key()
+        res = self._screens.get(key)
+        if res is None:
+            raise ScreenUnavailable(
+                f"no screen seeded for {key!r}; tracked by tantra-data/docs/plans/0010"
+            )
+        return res
+
+    def _quantize_request(self, request: OrderRequest) -> OrderRequest:
+        spec = self._instrument_specs.get(request.instrument)
+        if spec is None:
+            return request
+        new_limit = (
+            spec.round_limit_price(request.limit_price, request.side)
+            if request.limit_price is not None
+            else None
+        )
+        new_stop = (
+            spec.round_stop_price(request.stop_price, request.side)
+            if request.stop_price is not None
+            else None
+        )
+        if new_limit == request.limit_price and new_stop == request.stop_price:
+            return request
+        return dataclasses.replace(
+            request,
+            limit_price=new_limit,
+            stop_price=new_stop,
+            trigger_price=new_stop,
+        )
+
     def submit(self, request: OrderRequest) -> OrderEvent:
         request = self._allocator.assign(request)
         cid = request.client_order_id
@@ -170,7 +309,8 @@ class SimulatedContext:
         if prior is not None:
             self.logger.debug("duplicate client_order_id %s ignored", cid)
             return prior
-        event = self._submit_new(request, f"SIM-{cid}")
+        quantized = self._quantize_request(request)
+        event = self._submit_new(quantized, f"SIM-{cid}")
         self._recent.remember(request, event)
         return event
 
@@ -194,7 +334,7 @@ class SimulatedContext:
             crossed = (request.side is OrderSide.BUY and price <= request.limit_price) or (
                 request.side is OrderSide.SELL and price >= request.limit_price
             )
-            if crossed:
+            if request.order_type is OrderType.LIMIT and crossed:
                 return self._fill_leg(order_id, request, request.limit_price)
             self._resting.append((order_id, request))
         return self._open_event(order_id, request)
@@ -236,10 +376,22 @@ class SimulatedContext:
         strategy._context = self  # type: ignore[attr-defined]
         pending = sorted(cashflows, key=lambda e: (e.date, e.installment))
         strategy.on_start()  # type: ignore[attr-defined]
+        last_universe: tuple[str, ...] | None = None
+        uni_name = getattr(strategy, "universe", None)
+        on_rebalance = getattr(strategy, "on_rebalance", None)
         for bar in bars:
             self.feed(bar)
             for event in self._drain_outbox():
                 strategy.on_order_event(event)  # type: ignore[attr-defined]
+            if isinstance(uni_name, str) and uni_name and callable(on_rebalance):
+                snap: tuple[str, ...] | None
+                try:
+                    snap = tuple(self.universe(uni_name, as_of=bar.ts.date()))
+                except UniverseUnavailable:
+                    snap = None
+                if snap is not None and snap != last_universe:
+                    last_universe = snap
+                    on_rebalance(list(snap))
             while pending and pending[0].date <= bar.ts.date():
                 flow = pending.pop(0)
                 self.deposit(flow)
@@ -350,7 +502,13 @@ class SimulatedContext:
         self._positions[request.instrument] = (
             self._positions.get(request.instrument, Decimal(0)) + signed
         )
-        self._cash -= signed * price
+        fee = (
+            _eval_cost(self._fill_cost_fn, request.side, request.quantity, price)
+            if self._fill_cost_fn is not None
+            else Decimal(0)
+        )
+        self.total_fees += fee
+        self._cash -= signed * price + fee
         event = OrderEvent(
             order_id=order_id,
             instrument=request.instrument,

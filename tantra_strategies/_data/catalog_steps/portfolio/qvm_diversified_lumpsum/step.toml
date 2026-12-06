@@ -1,0 +1,23 @@
+# qvm_diversified_lumpsum runnable catalog step (root plan 0024 UC1), run via strategy.py + config.toml.
+schema = 1
+id = "signal.qvm_diversified_lumpsum"
+kind = "signal"
+title = "Qvm Diversified Lumpsum"
+description = "Lump-sum QVM diversified deployment: top-ranked names under single / sector caps with a regime filter."
+tags = ["uc1", "signal", "sdk"]
+version = "1.0.0"
+strategy_api_version = "1.0.0"
+
+[params]
+
+[requires]
+
+[consumes]
+shape = "universe"
+columns = ["symbol"]
+
+[emits]
+shape = "orders"
+adds = []
+report = []
+reportable = []

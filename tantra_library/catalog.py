@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from decimal import Decimal
 from functools import cache
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
 from importlib.resources import files
 
-from tantra_library import adapters as ad
+import tantra_library.adapters as ad
 from tantra_library.composites import PredictiveRanges, ReversalBars, VidyaTrend
 from tantra_library.detectors import (
     PrCenterStep,
@@ -62,6 +64,11 @@ from tantra_library.zones import (
     OpeningRange,
     Orb15Breakout,
 )
+
+try:
+    PACKAGE_VERSION = _pkg_version("tantra-strategies")
+except PackageNotFoundError:
+    PACKAGE_VERSION = "0.1.0"
 
 P = Mapping[str, ParamValue]
 Maker = Callable[[P], StreamingComputation]
@@ -172,7 +179,12 @@ _CONCEPTS = (
     ("opening-range", "Opening Range", "High/low of a session's first bars.", "price-action"),
 )
 
-_ZONES_PROV = Provenance("tantra-strategies T21.2 (sdk/primitives.py)")
+_ZONES_PROV = Provenance(
+    "tantra-strategies T21.2 (sdk/primitives.py)",
+    license_spdx="MIT",
+    attribution="Tantra Labs (2026)",
+    commercial_use=True,
+)
 _SESSION_PARAMS = (
     ParamSpec(
         "horizon",
@@ -255,6 +267,9 @@ _PR_PROV = Provenance(
     "LuxAlgo — Predictive Ranges (open-source on TradingView, 2023); clean-room "
     "reimplementation for non-commercial research",
     "https://www.tradingview.com/script/lIdNGLiV-Predictive-Ranges-LuxAlgo/",
+    license_spdx="CC-BY-NC-SA-4.0",
+    attribution="LuxAlgo (TradingView Predictive Ranges, 2023)",
+    commercial_use=False,
 )
 
 
@@ -755,6 +770,9 @@ def _composites() -> list[Entry]:
             provenance=Provenance(
                 "BigBeluga — Volumatic VIDYA",
                 "https://www.tradingview.com/script/llhVjhA5-Volumatic-Variable-Index-Dynamic-Average-BigBeluga/",
+                license_spdx="MPL-2.0",
+                attribution="BigBeluga (TradingView Volumatic VIDYA)",
+                commercial_use=True,
             ),
             factory=lambda p: ad.from_dataclass(
                 VidyaTrend(*_vt_args(p)),
@@ -786,6 +804,9 @@ def _composites() -> list[Entry]:
                 "https://www.tradingview.com/script/AQcWYxYa-Bullish-Bearish-Reversal-Bars-Indicator-Skyrexio/",
                 "rules reconstructed from the published description; "
                 "MFI 'squat' filter not implemented",
+                license_spdx="MPL-2.0",
+                attribution="Skyrexio (TradingView Reversal Bars)",
+                commercial_use=True,
             ),
             factory=lambda p: ad.from_dataclass(
                 ReversalBars(_i(p, "lookback"), _b(p, "require_alligator"), _b(p, "ao_filter")),

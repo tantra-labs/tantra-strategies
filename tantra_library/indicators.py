@@ -500,7 +500,16 @@ class ADX:
     def __init__(self, period: int) -> None:
         _check_period(period)
         self.period = period
-        self.reset()
+        self._prev_high: Decimal | None = None
+        self._prev_low: Decimal | None = None
+        self._prev_close: Decimal | None = None
+        self._dm_samples = 0
+        self._tr = _ZERO
+        self._plus = _ZERO
+        self._minus = _ZERO
+        self._dx_samples = 0
+        self._dx_sum = _ZERO
+        self._adx: Decimal | None = None
 
     @property
     def value(self) -> Decimal | None:
@@ -554,16 +563,16 @@ class ADX:
         return None
 
     def reset(self) -> None:
-        self._prev_high: Decimal | None = None
-        self._prev_low: Decimal | None = None
-        self._prev_close: Decimal | None = None
+        self._prev_high = None
+        self._prev_low = None
+        self._prev_close = None
         self._dm_samples = 0
         self._tr = _ZERO
         self._plus = _ZERO
         self._minus = _ZERO
         self._dx_samples = 0
         self._dx_sum = _ZERO
-        self._adx: Decimal | None = None
+        self._adx = None
 
 
 class Stochastic:
@@ -574,7 +583,11 @@ class Stochastic:
         _check_period(d_period)
         self.period = period
         self.d_period = d_period
-        self.reset()
+        self._highs: deque[Decimal] = deque()
+        self._lows: deque[Decimal] = deque()
+        self._ks: deque[Decimal] = deque()
+        self._k_sum = _ZERO
+        self._value: StochasticValue | None = None
 
     @property
     def value(self) -> StochasticValue | None:
@@ -601,8 +614,8 @@ class Stochastic:
         return self._value
 
     def reset(self) -> None:
-        self._highs: deque[Decimal] = deque()
-        self._lows: deque[Decimal] = deque()
-        self._ks: deque[Decimal] = deque()
+        self._highs.clear()
+        self._lows.clear()
+        self._ks.clear()
         self._k_sum = _ZERO
-        self._value: StochasticValue | None = None
+        self._value = None

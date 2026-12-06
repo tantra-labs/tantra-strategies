@@ -1,11 +1,9 @@
 """BasketManifest: several strategy versions under one capital/risk budget.
 
-Phase 2 of plan 0001. A basket references one or more ``StrategyManifest``
-versions and validates that the combined allocation fits ``combined_capital``.
-The basket-level risk budget is sized by :func:`optimize_allocations` (defined
-here, gap 0004) and enforced by the basket run loop in ``basket_run.py``
-(gap 0005); a full allocation-objective optimizer such as
-``tantra-ledger-allocation`` remains a future cross-repo integration.
+Phase 2 of plan 0001 & plan 0002. A basket references one or more
+``StrategyManifest`` versions and validates that the combined allocation fits
+``combined_capital``, optionally naming a declarative ``[universe]`` selector
+or ``screen`` preset.
 """
 
 from __future__ import annotations
@@ -16,6 +14,17 @@ from pathlib import Path
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class UniverseSelector(BaseModel):
+    """Declarative universe selector for basket manifests (plan 0002)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    index: str | None = None
+    cap_bucket: str | None = None
+    sector: str | None = None
+    rule: str | None = None
 
 
 class MemberStrategyRef(BaseModel):
@@ -74,6 +83,8 @@ class BasketManifest(BaseModel):
     combined_capital: Decimal = Field(gt=Decimal(0))
     member_strategies: list[MemberStrategyRef] = Field(min_length=1)
     risk_budget: RiskBudget = Field(default_factory=RiskBudget)
+    universe: UniverseSelector | None = None
+    screen: str | None = None
 
     @model_validator(mode="after")
     def _allocations_within_combined_capital(self) -> Self:

@@ -1,0 +1,25 @@
+Tantra Strategies & Concept Library (tantra-strategies)
+Copyright (c) 2026 Tantra Labs
+
+This package contains original MIT-licensed code alongside clean-room
+implementations inspired by third-party TradingView / Pine Script publications.
+Each entry in `tantra_library` carries machine-readable `license_spdx`,
+`attribution`, and `commercial_use` provenance metadata.
+
+Third-Party Attributions & License Terms:
+
+1. LuxAlgo — Predictive Ranges & Dynamic Support/Resistance Concepts
+   License: CC-BY-NC-SA-4.0 (Attribution-NonCommercial-ShareAlike 4.0 International)
+   Attribution: LuxAlgo (TradingView Pine Script open-source publication)
+   Commercial Use: False (non-commercial research and personal use only;
+   derivative works sharing those concepts are governed by CC-BY-NC-SA-4.0).
+
+2. BigBeluga — Variable Index Dynamic Average (VIDYA)
+   License: MPL-2.0 (Mozilla Public License 2.0)
+   Attribution: BigBeluga (TradingView Pine Script open-source publication)
+   Commercial Use: True (subject to MPL-2.0 file-level copyleft obligations).
+
+3. Skyrexio — Reversal Bars Detector
+   License: MPL-2.0 (Mozilla Public License 2.0)
+   Attribution: Skyrexio (TradingView Pine Script open-source publication)
+   Commercial Use: True (subject to MPL-2.0 file-level copyleft obligations).

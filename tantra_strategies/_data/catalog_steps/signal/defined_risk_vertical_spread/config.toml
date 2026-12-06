@@ -1,0 +1,5 @@
+name = "defined_risk_vertical_spread"
+symbol = "NSE:NIFTY50-INDEX"
+exchange = "NSE"
+
+[params]

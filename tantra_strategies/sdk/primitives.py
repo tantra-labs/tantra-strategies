@@ -197,8 +197,8 @@ class ElephantZonesExtractor:
     def __init__(
         self,
         *,
-        support_percentiles: tuple[int, int] = (25, 35),
-        resistance_percentiles: tuple[int, int] = (63, 74),
+        support_percentiles: Sequence[int] = (25, 35),
+        resistance_percentiles: Sequence[int] = (63, 74),
         round_step: Decimal | int | str = Decimal("50"),
         use_pdh_pdl: bool = True,
     ) -> None:

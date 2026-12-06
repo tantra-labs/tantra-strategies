@@ -1,0 +1,5 @@
+name = "monthly_sip_swing_core_satellite"
+symbol = "NSE:NIFTY50-INDEX"
+exchange = "NSE"
+
+[params]

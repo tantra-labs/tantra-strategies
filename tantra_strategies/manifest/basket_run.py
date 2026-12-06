@@ -6,10 +6,6 @@ size each member's capital with :func:`optimize_allocations` (gap 0004), run
 the member strategy deterministically through a :class:`SimulatedContext`, and
 enforce the basket ``RiskBudget`` caps -- raising :class:`RiskBudgetViolation`
 when a run exceeds them.
-
-The cross-repo consumer is ``tantra-runtime-backtest`` (basket loop); a full
-allocation-objective optimizer (``tantra-ledger-allocation``) is gap 0005 and
-remains a future integration.
 """
 
 from __future__ import annotations
@@ -26,6 +22,7 @@ from tantra_strategies.manifest.basket import (
     optimize_allocations,
 )
 from tantra_strategies.manifest.strategy import StrategyManifest
+from tantra_strategies.resources import resolve_data_path
 from tantra_strategies.sdk.bar import Bar
 from tantra_strategies.sdk.context import SimulatedContext
 from tantra_strategies.sdk.order import OrderEvent, OrderSide, OrderStatus
@@ -36,7 +33,10 @@ class RiskBudgetViolation(RuntimeError):
     """Raised when a basket run exceeds its declared RiskBudget caps."""
 
 
-DEFAULT_STRATEGIES_DIR = Path(__file__).resolve().parent.parent.parent / "manifests" / "strategies"
+DEFAULT_STRATEGIES_DIR = (
+    resolve_data_path("manifests/strategies")
+    or Path(__file__).resolve().parent.parent.parent / "manifests" / "strategies"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,12 +101,7 @@ def run_basket(
     strategies_dir: Path | None = None,
     strategy_overrides: Mapping[str, Mapping[str, object]] | None = None,
 ) -> BasketRunResult:
-    """Run every member strategy in the basket deterministically.
-
-    Resolves each member sidecar, sizes capital with ``optimize_allocations``
-    (gap 0004), runs each member in a fresh :class:`SimulatedContext`, and
-    enforces the basket ``RiskBudget`` (gap 0005).
-    """
+    """Run every member strategy in the basket deterministically."""
     if strategies_dir is None:
         strategies_dir = DEFAULT_STRATEGIES_DIR
     allocations = optimize_allocations(basket)
@@ -144,11 +139,7 @@ def run_basket(
 
 
 def _position_fraction(runs: Mapping[str, BasketMemberRun], combined_capital: Decimal) -> Decimal:
-    """Total open position notional across member runs, as a capital fraction.
-
-    Reads ``SimulatedContext._positions`` directly: same package, and the
-    public API exposes no aggregate position ledger (gap 0004).
-    """
+    """Total open position notional across member runs, as a capital fraction."""
     notional = sum(
         (
             abs(position) * run.context.current_price(instrument)

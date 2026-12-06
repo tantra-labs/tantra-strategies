@@ -17,6 +17,11 @@
       "path": "catalog_steps/portfolio/equal_weight"
     },
     {
+      "name": "alpha30_equal_weight_lot_sip",
+      "category": "portfolio",
+      "path": "catalog_steps/portfolio/alpha30_equal_weight_lot_sip"
+    },
+    {
       "name": "pr_trend_pullback",
       "category": "signal",
       "path": "catalog_steps/signal/pr_trend_pullback"

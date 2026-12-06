@@ -6,13 +6,16 @@ import json
 import os
 import sys
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from datetime import datetime
 from decimal import Decimal
 from typing import TextIO
 
-from tantra_library import EntryKind, VolumeQuality, default_registry
 from tantra_library.bar_source import BarSource, bar_source_from_env, bars_from_json
+from tantra_library.catalog import PACKAGE_VERSION, default_registry
 from tantra_library.errors import InvalidParam, LibraryError
+from tantra_library.model import EntryKind, VolumeQuality
 from tantra_library.registry import Registry
 from tantra_library.scene_projection import frame_to_scene, study_to_scene
 from tantra_library.study import EventFilter, signal_study
@@ -20,6 +23,7 @@ from tantra_strategies.sdk.bar import Bar
 
 MAX_LINE = 8 * 1024 * 1024
 DEFAULT_PROTOCOL = "2025-06-18"
+SUPPORTED_PROTOCOLS: tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 _BARS_PROPS: dict[str, object] = {
     "bars": {"type": "array", "items": {"type": "object"}, "maxItems": 5000},
@@ -160,12 +164,19 @@ def _obj_arg(args: Mapping[str, object], key: str) -> Mapping[str, object]:
 
 class LibraryMcpServer:
     def __init__(
-        self, registry: Registry | None = None, bar_source: BarSource | None = None
+        self,
+        registry: Registry | None = None,
+        bar_source: BarSource | None = None,
+        *,
+        call_timeout_seconds: Decimal | int | float | None = 30,
     ) -> None:
         self._registry = registry if registry is not None else default_registry()
         if bar_source is None:
             bar_source = bar_source_from_env(os.environ)
         self._bars: BarSource | None = bar_source
+        self._call_timeout = None if call_timeout_seconds is None else float(call_timeout_seconds)
+        self._cancelled: set[object] = set()
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="tantra-mcp")
 
     # ---- JSON-RPC ----
     def handle(self, message: Mapping[str, object]) -> dict[str, object] | None:
@@ -174,17 +185,36 @@ class LibraryMcpServer:
         is_notification = "id" not in message
         if not isinstance(method, str):
             return None if is_notification else _err(id_, -32600, "invalid request")
+        if method == "notifications/cancelled":
+            raw_cancel = message.get("params", {})
+            if isinstance(raw_cancel, Mapping) and "requestId" in raw_cancel:
+                self._cancelled.add(raw_cancel["requestId"])
+            return None
         if method.startswith("notifications/"):
             return None
         raw_params = message.get("params", {})
         if not isinstance(raw_params, Mapping):
             return _err(id_, -32602, "params must be an object")
+        if not is_notification and id_ in self._cancelled:
+            self._cancelled.discard(id_)
+            return _err(id_, -32800, f"request {id_!r} was cancelled")
         if method == "initialize":
             pv = raw_params.get("protocolVersion")
+            if pv is not None:
+                if not isinstance(pv, str) or pv not in SUPPORTED_PROTOCOLS:
+                    return _err(
+                        id_,
+                        -32602,
+                        f"unsupported protocolVersion {pv!r}; "
+                        f"supported: {list(SUPPORTED_PROTOCOLS)}",
+                    )
+                chosen_pv = pv
+            else:
+                chosen_pv = DEFAULT_PROTOCOL
             result: dict[str, object] = {
-                "protocolVersion": pv if isinstance(pv, str) else DEFAULT_PROTOCOL,
+                "protocolVersion": chosen_pv,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "tantra-library", "version": "0.1.0"},
+                "serverInfo": {"name": "tantra-library", "version": PACKAGE_VERSION},
                 "instructions": (
                     "Concept & indicator library: describe a concept or indicator before "
                     "computing it. Decimal values are returned as strings."
@@ -199,12 +229,28 @@ class LibraryMcpServer:
             args = raw_params.get("arguments", {})
             if not isinstance(name, str) or not isinstance(args, Mapping):
                 return _err(id_, -32602, "tools/call requires name and arguments object")
-            result = self._call(name, args)
+            result = self._call_with_budget(name, args)
         else:
             return _err(id_, -32601, f"method not found: {method}")
         if is_notification:
             return None
         return {"jsonrpc": "2.0", "id": id_, "result": result}
+
+    def _call_with_budget(self, name: str, args: Mapping[str, object]) -> dict[str, object]:
+        if self._call_timeout is None:
+            return self._call(name, args)
+        fut = self._pool.submit(self._call, name, args)
+        try:
+            return fut.result(timeout=self._call_timeout)
+        except FuturesTimeoutError:
+            fut.cancel()
+            body = _dumps(
+                {
+                    "error": "timeout",
+                    "message": f"tool {name} exceeded {self._call_timeout}s deadline",
+                }
+            )
+            return {"content": [{"type": "text", "text": body}], "isError": True}
 
     def serve(self, stdin: TextIO, stdout: TextIO) -> None:
         for line in stdin:

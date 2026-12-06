@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -48,6 +48,14 @@ class OrderStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+def _coerce_decimal_field(value: object, name: str, *, strict: bool) -> Decimal:
+    if strict and isinstance(value, float):
+        raise TypeError(
+            f"OrderRequest.{name}: floats are not accepted (strict=True); pass Decimal or str"
+        )
+    return value if isinstance(value, Decimal) else Decimal(str(value))
+
+
 @dataclass(frozen=True, slots=True)
 class OrderRequest:
     """A strategy-authored order submission.
@@ -56,6 +64,8 @@ class OrderRequest:
     ``tantra_core::OrderRequest.client_order_id``). When ``None`` the context
     assigns a deterministic one. The SDK does not expose ``algo_id``: the runtime
     risk gate injects the SEBI algo id on every order. ``tag`` stays free text.
+    ``trigger_price`` mirrors ``stop_price`` for stop-order parity with
+    ``tantra_core``.
     """
 
     instrument: str
@@ -67,25 +77,41 @@ class OrderRequest:
     stop_price: Decimal | None = None
     oco_group: str | None = None
     client_order_id: str | None = None
+    trigger_price: Decimal | None = None
+    strict: bool = field(default=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.client_order_id is not None:
             object.__setattr__(self, "client_order_id", str(uuid.UUID(self.client_order_id)))
-        if self.stop_price is not None and not isinstance(self.stop_price, Decimal):
-            object.__setattr__(self, "stop_price", Decimal(str(self.stop_price)))
-        if self.order_type in (OrderType.STOP_MARKET, OrderType.STOP_LIMIT) and (
-            self.stop_price is None
-        ):
-            raise ValueError("stop orders require stop_price")
-        object.__setattr__(
-            self,
-            "quantity",
-            self.quantity if isinstance(self.quantity, Decimal) else Decimal(str(self.quantity)),
+        stop = (
+            _coerce_decimal_field(self.stop_price, "stop_price", strict=self.strict)
+            if self.stop_price is not None
+            else None
         )
-        if self.quantity <= 0:
+        trigger = (
+            _coerce_decimal_field(self.trigger_price, "trigger_price", strict=self.strict)
+            if self.trigger_price is not None
+            else None
+        )
+        if stop is not None and trigger is not None and stop != trigger:
+            raise ValueError("stop_price and trigger_price must match when both are provided")
+        canonical_stop = stop if stop is not None else trigger
+        object.__setattr__(self, "stop_price", canonical_stop)
+        object.__setattr__(self, "trigger_price", canonical_stop)
+        if self.order_type in (OrderType.STOP_MARKET, OrderType.STOP_LIMIT) and (
+            canonical_stop is None
+        ):
+            raise ValueError("stop orders require stop_price or trigger_price")
+        qty = _coerce_decimal_field(self.quantity, "quantity", strict=self.strict)
+        object.__setattr__(self, "quantity", qty)
+        if qty <= 0:
             raise ValueError("quantity must be positive")
-        if self.limit_price is not None and not isinstance(self.limit_price, Decimal):
-            object.__setattr__(self, "limit_price", Decimal(str(self.limit_price)))
+        if self.limit_price is not None:
+            object.__setattr__(
+                self,
+                "limit_price",
+                _coerce_decimal_field(self.limit_price, "limit_price", strict=self.strict),
+            )
 
 
 @dataclass(frozen=True, slots=True)

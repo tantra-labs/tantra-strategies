@@ -55,6 +55,27 @@
           },
           "note": {
             "type": "string"
+          },
+          "code_digest": {
+            "type": "string"
+          },
+          "params_digest": {
+            "type": "string"
+          },
+          "data_snapshot": {
+            "type": ["string", "null"]
+          },
+          "result_digest": {
+            "type": ["string", "null"]
+          },
+          "seed": {
+            "type": ["integer", "null"]
+          },
+          "tantra_version": {
+            "type": "string"
+          },
+          "tantra_strategies_version": {
+            "type": "string"
           }
         },
         "additionalProperties": false

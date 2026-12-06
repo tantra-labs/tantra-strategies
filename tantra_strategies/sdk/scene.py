@@ -390,6 +390,7 @@ class OverlayScene:
     indicators: tuple[IndicatorSeriesSpec, ...] = ()
     hints: tuple[HintAnnotationSpec, ...] = ()
     hedges: tuple[HedgeLevelSpec, ...] = ()
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def layer_counts(self) -> dict[str, int]:
         return {
@@ -416,6 +417,7 @@ class OverlayScene:
             indicators=self.indicators if active.indicators else (),
             hints=self.hints if active.hints else (),
             hedges=self.hedges if active.hedges else (),
+            metadata=dict(self.metadata),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -432,6 +434,7 @@ class OverlayScene:
             "indicators": [ind.to_dict() for ind in self.indicators],
             "hints": [h.to_dict() for h in self.hints],
             "hedges": [hd.to_dict() for hd in self.hedges],
+            "metadata": dict(self.metadata),
         }
 
 
@@ -444,6 +447,7 @@ class OverlaySceneEmitter:
         symbol: str,
         timeframe: str = "1m",
         layers: SceneLayerMask | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         self.strategy_id = strategy_id
         self.symbol = symbol
@@ -457,6 +461,7 @@ class OverlaySceneEmitter:
         self._indicators: dict[str, list[ChartPointSpec]] = {}
         self._hints: list[HintAnnotationSpec] = []
         self._hedges: list[HedgeLevelSpec] = []
+        self._metadata: dict[str, Any] = dict(metadata) if metadata else {}
 
     def reset(self, *, symbol: str | None = None, timeframe: str | None = None) -> None:
         if symbol is not None:
@@ -471,6 +476,10 @@ class OverlaySceneEmitter:
         self._indicators.clear()
         self._hints.clear()
         self._hedges.clear()
+        self._metadata.clear()
+
+    def set_metadata(self, key: str, value: Any) -> None:
+        self._metadata[key] = value
 
     def add_signal(
         self,
@@ -619,6 +628,7 @@ class OverlaySceneEmitter:
             indicators=series,
             hints=tuple(self._hints),
             hedges=tuple(self._hedges),
+            metadata=dict(self._metadata),
         )
 
     def to_dict(self) -> dict[str, Any]:

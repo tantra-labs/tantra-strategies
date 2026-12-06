@@ -1,0 +1,24 @@
+# Equal-weight dynamic lot-SIP portfolio step over nifty200_alpha_30,
+# runnable via catalog_steps/portfolio/alpha30_equal_weight_lot_sip.
+schema = 1
+id = "size.alpha30_equal_weight_lot_sip"
+kind = "size"
+title = "Alpha30 Equal Weight Lot SIP"
+description = "Dynamic lot-sized equal-weight SIP portfolio rebalancer over nifty200_alpha_30 with optional Day-0 unaffordable pruning, calendar cadences, and cashless post-SIP rebalancing."
+tags = ["equal_weight", "lot_sip", "portfolio", "alpha30", "size"]
+version = "1.0.0"
+strategy_api_version = "1.0.0"
+
+[params]
+
+[requires]
+
+[consumes]
+shape = "candidates"
+columns = ["symbol"]
+
+[emits]
+shape = "weights"
+adds = []
+report = []
+reportable = []

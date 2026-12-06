@@ -14,21 +14,21 @@ the remaining future work is enumerated below.
 ## Open Gaps
 
 | # | Title | Plan |
-|---|-------|------|
+|---|---|---|
 | [0009](0009-live-context-parity.md) | Narrowed (`c81cdba`): partial fills, order events, cancel/open_orders/resync and advisory bridges done; remaining resting stops, real gateway (runtime 0055), host fills, bridge simulator | [0006](../plans/0006-design-review-2026-11.md) |
-| [0012](0012-typed-validated-parameters.md) | `Parameter` untyped/unvalidated; unknown overrides and floats accepted | [0006](../plans/0006-design-review-2026-11.md) |
-| [0013](0013-sdk-library-import-cycle.md) | Import cycle between `tantra_strategies.sdk` and `tantra_library` | [0006](../plans/0006-design-review-2026-11.md) |
-| [0014](0014-library-provenance-and-licensing.md) | Library provenance and licence labelling (attribution, SPDX, NOTICE) | [0006](../plans/0006-design-review-2026-11.md) |
-| [0015](0015-promotion-evidence-digest.md) | Promotion evidence not bound to code, params or data snapshot | [0006](../plans/0006-design-review-2026-11.md) |
-| [0016](0016-package-data-and-py-typed.md) | Manifests/catalog not packaged; no `py.typed` | [0006](../plans/0006-design-review-2026-11.md) |
-| [0017](0017-dependency-pins-and-wheel-contract.md) | Dependency pins and wheel version contract | [0006](../plans/0006-design-review-2026-11.md) |
-| [0018](0018-simulated-context-fill-model.md) | `SimulatedContext` fills at close without tick rounding, fees or slippage | [0006](../plans/0006-design-review-2026-11.md) |
-| [0021](0021-equal-weight-lot-sip-parity-and-catalog-manifest.md) | `EqualWeightLotSip` lacks `ignore_unaffordable`, calendar period cadences (`1w/2w/3w/1m/2m/3m`), `no_of_sip`/`rebalance_after_sip`, and a runnable `catalog_steps/portfolio/alpha30_equal_weight_lot_sip` manifest | consumer: `tantra-runtime` 0056, `tantra-ui-web` 0093 |
 
 ## Closed Gaps
 
 | # | Title | Closed In |
 |---|-------|-----------|
+| 0021 | `EqualWeightLotSip` lacks `ignore_unaffordable`, calendar period cadences, `no_of_sip`/`sip_duration_days`/`rebalance_after_sip`, and runnable `alpha30_equal_weight_lot_sip` catalog step — lifted `prune_unaffordable_first_sip` & `periodic_sessions`, added full cadence/cap/pruning parity to `EqualWeightLotSip`, and registered `catalog_steps/portfolio/alpha30_equal_weight_lot_sip` (`tests/strategies/test_equal_weight_lot_sip_parity.py`) | 2026-12-06 |
+| 0018 | `SimulatedContext` filled at close without tick rounding, fees or slippage — added `InstrumentSpec` tick rounding, `fill_cost_fn` statutory/brokerage cost deduction, `slippage_bps`, `total_fees`, and explicit logic-test docstring (`tests/sdk/test_simulated_fill_model.py`) | 2026-12-06 |
+| 0017 | Dependency pins and wheel version contract — added compatible-release bounds (`tantra~=0.1.0`, `pydantic>=2.0.0,<3`, `tantra-data~=0.1.0`), `constraints.txt`, typed `WheelHost`/`WheelBar`/`WheelInstrument` protocols, and real wheel host contract test (`tests/test_packaging_and_wheel_contract.py`) | 2026-12-06 |
+| 0016 | Manifests/catalog not packaged; no `py.typed` — mirrored `registry.json`, `manifests/`, `schema/`, `catalog_steps/` under `tantra_strategies/_data/` via `importlib.resources`, added `py.typed` to both packages, and exposed `tantra-validate-manifests` console script (`tantra_strategies/manifest/validate.py`, `tests/test_packaging_and_wheel_contract.py`) | 2026-12-06 |
+| 0015 | Promotion evidence not bound to code, params or data snapshot — added `code_digest`, `params_digest`, `data_snapshot`, `result_digest`, `seed`, `tantra_version`, `tantra_strategies_version`, injected `clock` to `promote()`, and fail-closed `verify_promotion_evidence()` (`tests/manifests/test_promotion_digests.py`) | 2026-12-06 |
+| 0014 | Library provenance and licence labelling — added `license_spdx`, `attribution`, `commercial_use` and `Entry.entry_version`, surfaced provenance in `OverlayScene.metadata` and MCP `describe`, shipped `LICENSE`/`NOTICE`/`THIRD_PARTY_NOTICES.md`, derived MCP version from `PACKAGE_VERSION` (`tests/library/test_provenance_and_r1_r3.py`) | 2026-12-06 |
+| 0013 | Import cycle between `tantra_strategies.sdk` and `tantra_library` — broke `catalog.py` cycle via direct submodule import and added AST import-graph DAG & cycle-free verification (`tests/test_import_graph.py`) | 2026-12-06 |
+| 0012 | `Parameter` untyped/unvalidated; unknown overrides and floats accepted — added `kind`/`choices` validation, unknown override rejection, strict float ban on `Bar`/`OrderRequest`, and `Parameter(default=...)` on `ElephantEdgeStrategy`/`Orb15Strategy` (`tests/sdk/test_parameter_strict.py`) | 2026-12-06 |
 | 0010 | `OrderRequest` had no client order id; `SIM-n` counters — deterministic UUIDv5 `client_order_id` from `(strategy_id, instrument, ts, intent_seq)` on `OrderRequest`/`OrderEvent`, per-`(instrument, ts)` sequence, bounded `RecentOrderIds` making a resubmit a no-op in `SimulatedContext`/`LiveContext` (mismatched reuse raises), `SIM-{client_order_id}` sim ids; `algo_id` stays runtime-injected (`tests/sdk/test_client_order_ids.py`) | 2026-12-02 (`93cc923`) |
 | 0020 | `LiveContext` cash/portfolio baseline unwired; UC1–UC3 lacked catalog-step twins — `PortfolioPort` / `RuntimePortfolioPort` (`tantra.client.portfolio_summary`), `BasketWheelSdkBridge`, three `catalog_steps` twins + `registry.json` (wheel side tantra-ffi `e609f07`, runner tantra-examples `72f5248`). QVM factor-score fallback stays cited against tantra-data plan 0008 | 2026-12-01 (`4e54987`) |
 | 0011 | Duplicated sizing, percentile and IST helpers across strategies — `sdk/sizing.risk_per_trade_qty`, `sdk/clock` (`IST`/`to_ist`), shared `nearest_rank_percentile`; golden + `tantra.sizing.risk_budget` parity vector | 2026-12-01 (`7351573`) |

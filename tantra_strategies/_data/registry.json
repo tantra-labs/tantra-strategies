@@ -1,0 +1,50 @@
+{
+  "note": "Catalog root marker for the tantra-examples harness loader: find_catalog() accepts this directory as the tantra-strategies catalog because registry.json exists here. The strategies list registers step manifests (step.toml files) that are validated AND runnable: each path directory ships strategy.py + config.toml + step.toml so load_named(name) and the chain validator both work (gap 0007). The Predictive Ranges recipe steps (pr_trend_pullback, pr_vidya_breakout) are the runnable counterparts of recipe.pr-trend-pullback / recipe.pr-vidya-breakout in tantra_library, built on WheelSdkBridge. The three root plan 0024 use-case steps (qvm_diversified_lumpsum, defined_risk_vertical_spread, monthly_sip_swing_core_satellite) wrap SDK strategies via BasketWheelSdkBridge and take run_portfolio_backtest(cashflows=) deposits.",
+  "strategies": [
+    {
+      "name": "alpha30_factor",
+      "category": "signal",
+      "path": "catalog_steps/signal/alpha30_factor"
+    },
+    {
+      "name": "elephant_edge_v3",
+      "category": "signal",
+      "path": "catalog_steps/signal/elephant_edge_v3"
+    },
+    {
+      "name": "equal_weight",
+      "category": "portfolio",
+      "path": "catalog_steps/portfolio/equal_weight"
+    },
+    {
+      "name": "alpha30_equal_weight_lot_sip",
+      "category": "portfolio",
+      "path": "catalog_steps/portfolio/alpha30_equal_weight_lot_sip"
+    },
+    {
+      "name": "pr_trend_pullback",
+      "category": "signal",
+      "path": "catalog_steps/signal/pr_trend_pullback"
+    },
+    {
+      "name": "pr_vidya_breakout",
+      "category": "signal",
+      "path": "catalog_steps/signal/pr_vidya_breakout"
+    },
+    {
+      "name": "qvm_diversified_lumpsum",
+      "category": "portfolio",
+      "path": "catalog_steps/portfolio/qvm_diversified_lumpsum"
+    },
+    {
+      "name": "defined_risk_vertical_spread",
+      "category": "signal",
+      "path": "catalog_steps/signal/defined_risk_vertical_spread"
+    },
+    {
+      "name": "monthly_sip_swing_core_satellite",
+      "category": "portfolio",
+      "path": "catalog_steps/portfolio/monthly_sip_swing_core_satellite"
+    }
+  ]
+}

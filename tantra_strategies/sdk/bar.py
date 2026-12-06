@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
@@ -19,12 +19,17 @@ class Bar:
     close: Decimal
     volume: int = 0
     interval: str = "1d"
+    strict: bool = field(default=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        for field in ("open", "high", "low", "close"):
-            value = getattr(self, field)
+        for attr in ("open", "high", "low", "close"):
+            value = getattr(self, attr)
+            if self.strict and isinstance(value, float):
+                raise TypeError(
+                    f"Bar.{attr}: floats are not accepted (strict=True); pass Decimal or str"
+                )
             if not isinstance(value, Decimal):
-                object.__setattr__(self, field, Decimal(str(value)))
+                object.__setattr__(self, attr, Decimal(str(value)))
         if self.high < self.low:
             raise ValueError("high must be >= low")
 

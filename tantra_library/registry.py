@@ -63,7 +63,6 @@ class Registry:
         scored: list[tuple[int, int, str, Entry]] = []
         for e in pool:
             id_l = e.id.lower()
-            # "ind.vidya" -> "vidya": an exact name match outranks ids that merely contain it.
             name_l = id_l.split(".", 1)[-1]
             title_l = " ".join((e.title, *e.aliases)).lower()
             text_l = f"{e.summary} {e.body_md}".lower()
@@ -75,7 +74,6 @@ class Registry:
                 if "-".join(tokens) == name_l:
                     score += 5
                 scored.append((-score, len(e.id), e.id, e))
-        # Ties: shorter (more basic) ids first, then alphabetical.
         scored.sort(key=lambda s: (s[0], s[1], s[2]))
         return [e for *_, e in scored[:limit]]
 
@@ -165,7 +163,7 @@ class Registry:
     def describe_markdown(self, entry_id: str) -> str:
         e = self.get(entry_id)
         fam = f"family `{e.family}`" if e.family else "no family"
-        lines = [f"# {e.title}", "", f"`{e.id}` · {e.kind.value} · {fam}", ""]
+        lines = [f"# {e.title}", "", f"`{e.id}` · {e.kind.value} · {fam} · v{e.entry_version}", ""]
         if e.aliases:
             lines += ["Aliases: " + ", ".join(e.aliases), ""]
         if e.summary:
@@ -215,6 +213,11 @@ class Registry:
             lines += ["## Provenance", "", f"Origin: {e.provenance.origin}"]
             if e.provenance.reference_url:
                 lines.append(f"Reference: {e.provenance.reference_url}")
+            if e.provenance.license_spdx:
+                lines.append(f"License: {e.provenance.license_spdx}")
+            if e.provenance.attribution:
+                lines.append(f"Attribution: {e.provenance.attribution}")
+            lines.append(f"Commercial use: {e.provenance.commercial_use}")
             if e.provenance.notes:
                 lines.append(e.provenance.notes)
             lines.append("")

@@ -1,0 +1,30 @@
+name = "covered_call"
+title = "Covered Call Writer"
+family = "options"
+version = "1.0.0"
+strategy = "tantra_strategies.strategies.options:CoveredCallWriter"
+promotion_status = "draft"
+
+[parameters.underlying]
+default = "NSE:RELIANCE-EQ"
+
+[parameters.call_instrument]
+default = "NFO:RELIANCE24DEC2500CE"
+
+[parameters.quantity]
+default = 10
+min = 1
+max = 1000
+step = 1
+
+[parameters.roll_back_percent]
+default = "1.05"
+min = "1.00"
+max = "3.00"
+step = "0.05"
+
+[target_instruments]
+instruments = ["NSE:NIFTY50-INDEX"]
+
+[capital_allocation]
+weight = 1.0
