@@ -1301,6 +1301,43 @@ def replay_batch4(
     return vals
 
 
+class MfiRef:
+    """Standard Money Flow Index: tp=(h+l+c)/3, raw=tp*v split by tp vs previous tp; first value after period+1 bars; no flow -> 50, only positive -> 100."""
+
+    def __init__(self, n: int) -> None:
+        self.n, self.prev, self.pos, self.neg = n, None, [], []
+
+    def update(self, row: list[Decimal], vol: Decimal) -> Decimal | None:
+        tp = (row[1] + row[2] + row[3]) / 3
+        prev, self.prev = self.prev, tp
+        if prev is None:
+            return None
+        raw = tp * vol
+        self.pos = (self.pos + [raw if tp > prev else Decimal(0)])[-self.n :]
+        self.neg = (self.neg + [raw if tp < prev else Decimal(0)])[-self.n :]
+        if len(self.pos) < self.n:
+            return None
+        pos, neg = sum(self.pos, Decimal(0)), sum(self.neg, Decimal(0))
+        if neg == 0:
+            return Decimal(50) if pos == 0 else Decimal(100)
+        return Decimal(100) - Decimal(100) / (Decimal(1) + pos / neg)
+
+
+def _batch5() -> list[tuple[str, dict[str, Any], Any]]:
+    return [("MFI", {"period": 14}, lambda: MfiRef(14))]
+
+
+def replay_batch5(
+    name: str, ind: Any, closes: list[Decimal], bars: list[list[Decimal]], vols: list[Decimal]
+) -> list[Any]:
+    """Replay a batch-5 reference indicator (MFI takes a row and volume)."""
+    vals: list[Any] = []
+    for row, v in zip(bars, vols, strict=True):
+        r = ind.update(row, v)
+        vals.append(None if r is None else _s(r))
+    return vals
+
+
 def _indicators() -> list[tuple[str, dict[str, Any], Any]]:
     return [
         ("SMA", {"period": 5}, lambda: SMA(5)),
@@ -1461,6 +1498,21 @@ def build() -> dict[str, Any]:
                 case["benchmarks"] = [_s(b) for b in bench]
             case["values"] = vals
             cases.append(case)
+    for cname, closes in _batch4_closes().items():
+        bars = _bars4(closes)
+        vols = _volumes(cname, len(closes))
+        for name, params, factory in _batch5():
+            cases.append(
+                {
+                    "case": cname,
+                    "indicator": name,
+                    "params": params,
+                    "closes": [_s(c) for c in closes],
+                    "bars": [[_s(x) for x in row] for row in bars],
+                    "volumes": [_s(v) for v in vols],
+                    "values": replay_batch5(name, factory(), closes, bars, vols),
+                }
+            )
     return {
         "source": "tantra_library (tools/gen_indicator_golden.py), Decimal arithmetic",
         "decimal_prec": PREC,
