@@ -418,6 +418,269 @@ _B1_CV = {"VWMA", "ForceIndex", "PriceVolumeTrend"}
 _B1_ROWV = {"AccumulationDistribution"}
 
 
+def _pop_stats(w: list[Decimal]) -> tuple[Decimal, Decimal]:
+    """(mean, population standard deviation) of a full window, two-pass."""
+    n = len(w)
+    mean = sum(w, Decimal(0)) / n
+    var = sum(((x - mean) ** 2 for x in w), Decimal(0)) / n
+    return mean, var.sqrt()
+
+
+class _Win:
+    def __init__(self, n: int) -> None:
+        self.n, self.w = n, []
+
+    def push(self, x: Decimal) -> list[Decimal] | None:
+        self.w = (self.w + [x])[-self.n :]
+        return self.w if len(self.w) == self.n else None
+
+
+class StdRef:
+    """Population standard deviation over n values."""
+
+    def __init__(self, n: int) -> None:
+        self.w = _Win(n)
+
+    def update(self, x: Decimal) -> Decimal | None:
+        w = self.w.push(x)
+        return None if w is None else _pop_stats(w)[1]
+
+
+class ZScoreRef:
+    """(x - mean) / population stdev; 0 when the stdev is 0."""
+
+    def __init__(self, n: int) -> None:
+        self.w = _Win(n)
+
+    def update(self, x: Decimal) -> Decimal | None:
+        w = self.w.push(x)
+        if w is None:
+            return None
+        mean, sd = _pop_stats(w)
+        return (x - mean) / sd if sd > 0 else Decimal(0)
+
+
+class BandwidthRef:
+    """100 * (upper - lower) / middle with population-stdev bands; 0 if the middle is 0."""
+
+    def __init__(self, n: int, k: Decimal) -> None:
+        self.w, self.k = _Win(n), k
+
+    def update(self, x: Decimal) -> Decimal | None:
+        w = self.w.push(x)
+        if w is None:
+            return None
+        mean, sd = _pop_stats(w)
+        return Decimal(0) if mean == 0 else Decimal(100) * (2 * self.k * sd) / mean
+
+
+class PercentBRef:
+    """(x - lower) / (upper - lower); 0.5 when the bands have zero width."""
+
+    def __init__(self, n: int, k: Decimal) -> None:
+        self.w, self.k = _Win(n), k
+
+    def update(self, x: Decimal) -> Decimal | None:
+        w = self.w.push(x)
+        if w is None:
+            return None
+        mean, sd = _pop_stats(w)
+        width = 2 * self.k * sd
+        return Decimal("0.5") if width == 0 else (x - (mean - self.k * sd)) / width
+
+
+class EnvelopeRef:
+    """MA(close, n) * (1 +/- percent/100); MA is SMA or SMA-seeded EMA."""
+
+    def __init__(self, n: int, pct: Decimal, ma: str) -> None:
+        self.ma = SMA(n) if ma == "sma" else EmaSmaRef(n)
+        self.k = pct / 100
+
+    def update(self, x: Decimal) -> dict[str, str] | None:
+        m = self.ma.update(x)
+        if m is None:
+            return None
+        return {"upper": _s(m * (1 + self.k)), "middle": _s(m), "lower": _s(m * (1 - self.k))}
+
+
+def _ret(cur: Decimal, prev: Decimal) -> Decimal:
+    return cur / prev - 1 if prev > 0 else Decimal(0)
+
+
+class _PairRef:
+    def __init__(self, n: int) -> None:
+        self.n, self.prev, self.x, self.y = n, None, [], []
+
+    def push(self, c: Decimal, b: Decimal) -> tuple[list[Decimal], list[Decimal]] | None:
+        prev, self.prev = self.prev, (c, b)
+        if prev is None:
+            return None
+        self.x = (self.x + [_ret(c, prev[0])])[-self.n :]
+        self.y = (self.y + [_ret(b, prev[1])])[-self.n :]
+        return (self.x, self.y) if len(self.x) == self.n else None
+
+
+def _co(x: list[Decimal], y: list[Decimal]) -> tuple[Decimal, Decimal]:
+    n = len(x)
+    mx, my = sum(x, Decimal(0)) / n, sum(y, Decimal(0)) / n
+    sxy = sum(((a - mx) * (b - my) for a, b in zip(x, y, strict=True)), Decimal(0))
+    syy = sum(((b - my) ** 2 for b in y), Decimal(0))
+    return sxy, syy
+
+
+class CovarianceRef:
+    """Sample covariance (n - 1) of asset and benchmark simple returns over n returns."""
+
+    def __init__(self, n: int) -> None:
+        self.p = _PairRef(n)
+
+    def update(self, c: Decimal, b: Decimal) -> Decimal | None:
+        r = self.p.push(c, b)
+        return None if r is None else _co(*r)[0] / (self.p.n - 1)
+
+
+class BetaRef:
+    """cov(asset, bench) / var(bench) of simple returns over n returns; 0 if var is 0."""
+
+    def __init__(self, n: int) -> None:
+        self.p = _PairRef(n)
+
+    def update(self, c: Decimal, b: Decimal) -> Decimal | None:
+        r = self.p.push(c, b)
+        if r is None:
+            return None
+        sxy, syy = _co(*r)
+        return sxy / syy if syy > 0 else Decimal(0)
+
+
+class ChaikinOscRef:
+    """EMA(A/D, fast) - EMA(A/D, slow), SMA-seeded EMAs."""
+
+    def __init__(self, fast: int, slow: int) -> None:
+        self.ad, self.f, self.s = AdRef(), EmaSmaRef(fast), EmaSmaRef(slow)
+
+    def update(self, b: list[Decimal], vol: Decimal) -> Decimal | None:
+        ad = self.ad.update(b, vol)
+        f, s = self.f.update(ad), self.s.update(ad)
+        return None if f is None or s is None else f - s
+
+
+class VolOscRef:
+    """100 * (EMA(v, short) - EMA(v, long)) / EMA(v, long); 0 if the long EMA is 0."""
+
+    def __init__(self, short: int, long: int) -> None:
+        self.s, self.l = EmaSmaRef(short), EmaSmaRef(long)
+
+    def update(self, v: Decimal) -> Decimal | None:
+        s, lg = self.s.update(v), self.l.update(v)
+        if s is None or lg is None:
+            return None
+        return Decimal(100) * (s - lg) / lg if lg != 0 else Decimal(0)
+
+
+class EomRef:
+    """SMA(n) of divisor * change(hl2) * (high - low) / volume; 0 for a zero-volume bar."""
+
+    def __init__(self, n: int, divisor: Decimal) -> None:
+        self.sma, self.d, self.prev = SMA(n), divisor, None
+
+    def update(self, b: list[Decimal], vol: Decimal) -> Decimal | None:
+        hl2 = (b[1] + b[2]) / 2
+        prev, self.prev = self.prev, hl2
+        if prev is None:
+            return None
+        eom = self.d * (hl2 - prev) * (b[1] - b[2]) / vol if vol != 0 else Decimal(0)
+        return self.sma.update(eom)
+
+
+class ChaikinVolRef:
+    """Percent change over roc bars of the SMA-seeded EMA(high - low, n); 0 if the old EMA is 0."""
+
+    def __init__(self, n: int, roc: int) -> None:
+        self.e, self.roc, self.h = EmaSmaRef(n), roc, []
+
+    def update(self, b: list[Decimal]) -> Decimal | None:
+        e = self.e.update(b[1] - b[2])
+        if e is None:
+            return None
+        self.h = (self.h + [e])[-(self.roc + 1) :]
+        if len(self.h) <= self.roc:
+            return None
+        old = self.h[0]
+        return Decimal(0) if old == 0 else Decimal(100) * (e - old) / old
+
+
+def _benchmarks(cname: str, n: int) -> list[Decimal]:
+    """Deterministic benchmark closes; flat_gap_jump starts with a constant (zero-variance) stretch."""
+    out = [Decimal(5000 + 9 * i + ((i * 53) % 19 - 9) * 11) / 100 for i in range(n)]
+    if cname == "flat_gap_jump":
+        for i in range(0, 30):
+            out[i] = Decimal(100)
+    return out
+
+
+def _batch2() -> list[tuple[str, dict[str, Any], Any]]:
+    return [
+        ("BollingerBandwidth", {"period": 20, "mult": "2"}, lambda: BandwidthRef(20, Decimal(2))),
+        ("BollingerPercentB", {"period": 20, "mult": "2"}, lambda: PercentBRef(20, Decimal(2))),
+        (
+            "Envelope",
+            {"length": 20, "percent": "10", "ma_type": "sma"},
+            lambda: EnvelopeRef(20, Decimal(10), "sma"),
+        ),
+        (
+            "EnvelopeEma",
+            {"length": 20, "percent": "10", "ma_type": "ema"},
+            lambda: EnvelopeRef(20, Decimal(10), "ema"),
+        ),
+        ("StandardDeviation", {"length": 5}, lambda: StdRef(5)),
+        ("ZScore", {"length": 20}, lambda: ZScoreRef(20)),
+        ("Covariance", {"length": 20}, lambda: CovarianceRef(20)),
+        ("Beta", {"length": 20}, lambda: BetaRef(20)),
+        ("ChaikinOscillator", {"fast": 3, "slow": 10}, lambda: ChaikinOscRef(3, 10)),
+        ("VolumeOscillator", {"short": 5, "long": 10}, lambda: VolOscRef(5, 10)),
+        (
+            "EaseOfMovement",
+            {"period": 14, "divisor": "10000"},
+            lambda: EomRef(14, Decimal(10000)),
+        ),
+        ("ChaikinVolatility", {"length": 10, "roc_length": 10}, lambda: ChaikinVolRef(10, 10)),
+    ]
+
+
+# Batch-2 replay shape: row only / (row, volume) / volume only / (close, benchmark) / dict output.
+_B2_ROW = {"ChaikinVolatility"}
+_B2_ROWV = {"ChaikinOscillator", "EaseOfMovement"}
+_B2_V = {"VolumeOscillator"}
+_B2_PAIR = {"Covariance", "Beta"}
+_B2_DICT = {"Envelope", "EnvelopeEma"}
+
+
+def replay_batch2(
+    name: str,
+    ind: Any,
+    closes: list[Decimal],
+    bars: list[list[Decimal]],
+    vols: list[Decimal],
+    bench: list[Decimal],
+) -> list[Any]:
+    """Replay a batch-2 reference indicator (shape depends on the kind, see _B2_*)."""
+    vals: list[Any] = []
+    for c, row, v, b in zip(closes, bars, vols, bench, strict=True):
+        if name in _B2_ROW:
+            r = ind.update(row)
+        elif name in _B2_ROWV:
+            r = ind.update(row, v)
+        elif name in _B2_V:
+            r = ind.update(v)
+        elif name in _B2_PAIR:
+            r = ind.update(c, b)
+        else:
+            r = ind.update(c)
+        vals.append(r if name in _B2_DICT or r is None else _s(r))
+    return vals
+
+
 def _indicators() -> list[tuple[str, dict[str, Any], Any]]:
     return [
         ("SMA", {"period": 5}, lambda: SMA(5)),
@@ -522,6 +785,25 @@ def build() -> dict[str, Any]:
             }
             if name in _B1_CV or name in _B1_ROWV:
                 case["volumes"] = [_s(v) for v in vols]
+            case["values"] = vals
+            cases.append(case)
+    for cname, closes in _closes().items():
+        bars = _bars(closes)
+        vols = _volumes(cname, len(closes))
+        bench = _benchmarks(cname, len(closes))
+        for name, params, factory in _batch2():
+            vals = replay_batch2(name, factory(), closes, bars, vols, bench)
+            case = {
+                "case": cname,
+                "indicator": name,
+                "params": params,
+                "closes": [_s(c) for c in closes],
+                "bars": [[_s(x) for x in row] for row in bars],
+            }
+            if name in _B2_ROWV or name in _B2_V:
+                case["volumes"] = [_s(v) for v in vols]
+            if name in _B2_PAIR:
+                case["benchmarks"] = [_s(b) for b in bench]
             case["values"] = vals
             cases.append(case)
     return {
