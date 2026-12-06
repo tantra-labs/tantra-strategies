@@ -1338,6 +1338,124 @@ def replay_batch5(
     return vals
 
 
+class KstRef:
+    """KST (TradingView): sum(w * SMA(ROC(r_i), s_i)) for w = 1..4, signal = SMA(kst); defaults 10/15/20/30, 10/10/10/15, 9."""
+
+    def __init__(self, rocs: tuple[int, ...], smas: tuple[int, ...], signal: int) -> None:
+        self.rocs = [RocRef(r) for r in rocs]
+        self.smas = [SMA(s) for s in smas]
+        self.sig = SMA(signal)
+
+    def update(self, close: Decimal) -> dict[str, str] | None:
+        parts = []
+        for roc, sma in zip(self.rocs, self.smas, strict=True):
+            r = roc.update(close)
+            v = sma.update(r) if r is not None else None
+            if v is not None:
+                parts.append(v)
+        if len(parts) < len(self.rocs):
+            return None
+        kst = sum((w * p for w, p in enumerate(parts, 1)), Decimal(0))
+        sig = self.sig.update(kst)
+        return None if sig is None else {"kst": _s(kst), "signal": _s(sig)}
+
+
+class FisherRef:
+    """Ehlers Fisher on hl2 over a length window; (fisher, trigger = previous fisher)."""
+
+    def __init__(self, length: int) -> None:
+        self.n, self.w, self.v, self.fish = length, [], Decimal(0), Decimal(0)
+
+    def update(self, high: Decimal, low: Decimal) -> dict[str, str] | None:
+        hl2 = (high + low) / 2
+        self.w = (self.w + [hl2])[-self.n :]
+        if len(self.w) < self.n:
+            return None
+        hi, lo = max(self.w), min(self.w)
+        v = Decimal("0.66") * ((hl2 - lo) / max(hi - lo, Decimal("0.001")) - Decimal("0.5")) + Decimal(
+            "0.67"
+        ) * self.v
+        v = Decimal("0.999") if v > Decimal("0.99") else Decimal("-0.999") if v < Decimal("-0.99") else v
+        fish = Decimal("0.5") * ((Decimal(1) + v) / (Decimal(1) - v)).ln() + Decimal("0.5") * self.fish
+        trigger, self.v, self.fish = self.fish, v, fish
+        return {"fisher": _s(fish), "trigger": _s(trigger)}
+
+
+class VwapRef:
+    """Session VWAP on hlc3 reset on the IST day of an epoch-seconds ts; bands = vwap +/- mult * volume-weighted sd."""
+
+    def __init__(self, band_mult: Decimal) -> None:
+        self.m, self.day = band_mult, None
+        self.v = self.pv = self.pv2 = Decimal(0)
+
+    def update(self, row: list[Decimal], vol: Decimal, ts: int) -> dict[str, str]:
+        day = (ts + 19800) // 86400
+        if day != self.day:
+            self.day = day
+            self.v = self.pv = self.pv2 = Decimal(0)
+        tp = (row[1] + row[2] + row[3]) / 3
+        self.v += vol
+        self.pv += tp * vol
+        self.pv2 += tp * tp * vol
+        if self.v == 0:
+            return {"vwap": _s(tp), "upper": _s(tp), "lower": _s(tp)}
+        vw = self.pv / self.v
+        sd = (max(Decimal(0), self.pv2 / self.v - vw * vw)).sqrt()
+        return {"vwap": _s(vw), "upper": _s(vw + self.m * sd), "lower": _s(vw - self.m * sd)}
+
+
+_VWAP_T0 = 1704110400  # 2024-01-01 12:00 UTC; hourly bars cross IST midnight (18:30 UTC) every 24 bars
+_VWAP_STEP = 3600
+
+
+def _vwap_ts(n: int) -> list[int]:
+    return [_VWAP_T0 + _VWAP_STEP * i for i in range(n)]
+
+
+def _vwap_volumes(cname: str, n: int) -> list[Decimal]:
+    """Shared volumes; flat_gap_jump gets a zero-volume stretch across the first IST midnight (bars 5..12)."""
+    out = _volumes(cname, n)
+    if cname == "flat_gap_jump":
+        for i in range(5, 13):
+            out[i] = Decimal(0)
+    return out
+
+
+_B6_KINDS = ("KST", "FisherTransform", "VWAP")
+
+
+def _batch6() -> list[tuple[str, dict[str, Any], Any]]:
+    return [
+        (
+            "KST",
+            {"roc": [10, 15, 20, 30], "sma": [10, 10, 10, 15], "signal": 9},
+            lambda: KstRef((10, 15, 20, 30), (10, 10, 10, 15), 9),
+        ),
+        ("FisherTransform", {"length": 9}, lambda: FisherRef(9)),
+        ("VWAP", {"band_mult": "1"}, lambda: VwapRef(Decimal(1))),
+    ]
+
+
+def replay_batch6(
+    name: str,
+    ind: Any,
+    closes: list[Decimal],
+    bars: list[list[Decimal]],
+    vols: list[Decimal],
+    tss: list[int],
+) -> list[Any]:
+    """Replay a batch-6 reference indicator (close / (high, low) / (row, volume, ts))."""
+    vals: list[Any] = []
+    for i, c in enumerate(closes):
+        if name == "KST":
+            vals.append(ind.update(c))
+        elif name == "FisherTransform":
+            vals.append(ind.update(bars[i][1], bars[i][2]))
+        else:
+            vals.append(ind.update(bars[i], vols[i], tss[i]))
+    return vals
+
+
 def _indicators() -> list[tuple[str, dict[str, Any], Any]]:
     return [
         ("SMA", {"period": 5}, lambda: SMA(5)),
@@ -1513,6 +1631,23 @@ def build() -> dict[str, Any]:
                     "values": replay_batch5(name, factory(), closes, bars, vols),
                 }
             )
+    for cname, closes in _batch4_closes().items():
+        bars = _bars4(closes)
+        tss = _vwap_ts(len(closes))
+        vols = _vwap_volumes(cname, len(closes))
+        for name, params, factory in _batch6():
+            case = {
+                "case": cname,
+                "indicator": name,
+                "params": params,
+                "closes": [_s(c) for c in closes],
+                "bars": [[_s(x) for x in row] for row in bars],
+            }
+            if name == "VWAP":
+                case["volumes"] = [_s(v) for v in vols]
+                case["timestamps"] = tss
+            case["values"] = replay_batch6(name, factory(), closes, bars, vols, tss)
+            cases.append(case)
     return {
         "source": "tantra_library (tools/gen_indicator_golden.py), Decimal arithmetic",
         "decimal_prec": PREC,
