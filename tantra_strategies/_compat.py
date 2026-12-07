@@ -15,9 +15,9 @@ TantraDecimal: Any
 try:  # pragma: no cover - exercised only when the native wheel is absent
     from tantra import Decimal as TantraDecimal
 
-    VYAAPAAR_AVAILABLE = True
+    TANTRA_AVAILABLE = True
 except ImportError:  # pragma: no cover
     TantraDecimal = Decimal
-    VYAAPAAR_AVAILABLE = False
+    TANTRA_AVAILABLE = False
 
 D = Decimal

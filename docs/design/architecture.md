@@ -34,7 +34,7 @@ math uses `decimal.Decimal` (zero-floats policy).
 | `sdk/` | `Strategy` base class + `IndicatorRegistry`, streaming indicators (`SMA`, `EMA`, `RSI`, `ATR`, `BollingerBands`), `Parameter` descriptor, `Bar`, order domain (`OrderRequest`/`OrderEvent`/`OrderSide`/`OrderType`/`OrderStatus`/`TimeInForce`), `StrategyContext` protocol + `SimulatedContext` harness, `QuoteState` mixin. |
 | `strategies/` | Ten ported strategy classes (see `code-strategies.md`). |
 | `manifest/` | Pydantic models: `StrategyManifest`, `BasketManifest`, `ParameterSpec`, `InstrumentSelector`, `CapitalAllocation`, `MemberStrategyRef`, `RiskBudget`, `PromotionStatus`/`PromotionRecord` and the `promote()` workflow (plan 0001). |
-| `_compat.py` | Optional interop with the `tantra` native wheel; `VYAAPAAR_AVAILABLE` flag, `decimal.Decimal` fallback. |
+| `_compat.py` | Optional interop with the `tantra` native wheel; `TANTRA_AVAILABLE` flag, `decimal.Decimal` fallback. |
 
 ### Zone 2 — `catalog_steps/` & `manifests/`
 

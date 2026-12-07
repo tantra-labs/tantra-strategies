@@ -47,7 +47,7 @@ the package layout, strategy families, and declarative catalog were rebuilt in
 
 | `tantra_strategies/...` | Role |
 |--------------------------|------|
-| `_compat.py` | Optional `tantra` wheel interop (`VYAAPAAR_AVAILABLE`). |
+| `_compat.py` | Optional `tantra` wheel interop (`TANTRA_AVAILABLE`). |
 | `sdk/bar.py` | `Bar` (frozen dataclass, `Decimal` OHLCV). |
 | `sdk/context.py` | `StrategyContext` protocol + `SimulatedContext`. |
 | `sdk/indicators.py` | `SMA`/`EMA`/`RSI`/`ATR`/`BollingerBands` + `crosses_above/below`. |

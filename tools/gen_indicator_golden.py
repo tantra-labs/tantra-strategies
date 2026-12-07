@@ -1569,7 +1569,9 @@ def replay_batch7(name: str, ind: Any, bars: list[list[Decimal]], tss: list[int]
 
 
 class EmaFirstRef:
-    """EMA, alpha = 2/(n+1), seeded with the first value (crate canonical `Ema`, emits from bar 1)."""
+    """EMA, alpha = 2/(n+1), seeded with the first value (crate canonical `Ema`,
+    emits from bar 1).
+    """
 
     def __init__(self, n: int) -> None:
         self.a = Decimal(2) / (n + 1)
@@ -1581,7 +1583,9 @@ class EmaFirstRef:
 
 
 class TrixRef:
-    """TRIX: 100 * (ema3 - ema3[1]) / ema3[1] of a triple first-value-seeded EMA; a zero base gives 0."""
+    """TRIX: 100 * (ema3 - ema3[1]) / ema3[1] of a triple first-value-seeded EMA;
+    a zero base gives 0.
+    """
 
     def __init__(self, n: int) -> None:
         self.e = [EmaFirstRef(n) for _ in range(3)]
@@ -1598,7 +1602,9 @@ class TrixRef:
 
 
 class MassIndexRef:
-    """Mass Index (Dorsey): rolling sum over n of EMA9(H-L) / EMA9(EMA9(H-L)); a zero denominator gives 0."""
+    """Mass Index (Dorsey): rolling sum over n of EMA9(H-L) / EMA9(EMA9(H-L));
+    a zero denominator gives 0.
+    """
 
     def __init__(self, n: int) -> None:
         self.n, self.e1, self.e2, self.r = n, EmaFirstRef(9), EmaFirstRef(9), []
@@ -1611,7 +1617,9 @@ class MassIndexRef:
 
 
 class ElderRayRef:
-    """Elder Ray: bull = high - EMA(close), bear = low - EMA(close); first-value-seeded EMA, emits from bar 1."""
+    """Elder Ray: bull = high - EMA(close), bear = low - EMA(close);
+    first-value-seeded EMA, emits from bar 1.
+    """
 
     def __init__(self, n: int) -> None:
         self.e = EmaFirstRef(n)
@@ -1622,7 +1630,9 @@ class ElderRayRef:
 
 
 class CprRef:
-    """Central Pivot Range from the H/L/C fed on each call: pivot=(H+L+C)/3, bc=(H+L)/2, tc=2*pivot-bc, width=|tc-bc|."""
+    """Central Pivot Range from the H/L/C fed on each call:
+    pivot=(H+L+C)/3, bc=(H+L)/2, tc=2*pivot-bc, width=|tc-bc|.
+    """
 
     def update(self, high: Decimal, low: Decimal, close: Decimal) -> dict[str, str]:
         pivot = (high + low + close) / 3
@@ -1648,8 +1658,12 @@ def _batch8() -> list[tuple[str, dict[str, Any], Any]]:
     return out
 
 
-def replay_batch8(name: str, ind: Any, closes: list[Decimal], bars: list[list[Decimal]]) -> list[Any]:
-    """Replay a batch-8 reference indicator (Trix: close; MassIndex: high/low; ElderRay/Cpr: high/low/close)."""
+def replay_batch8(
+    name: str, ind: Any, closes: list[Decimal], bars: list[list[Decimal]]
+) -> list[Any]:
+    """Replay a batch-8 reference indicator
+    (Trix: close; MassIndex: high/low; ElderRay/Cpr: high/low/close).
+    """
     if name == "Trix":
         return [ind.update(c) for c in closes]
     if name == "MassIndex":

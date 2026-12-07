@@ -8,7 +8,7 @@ simulated context for research-live parity testing.
 
 from __future__ import annotations
 
-from tantra_strategies._compat import VYAAPAAR_AVAILABLE
+from tantra_strategies._compat import TANTRA_AVAILABLE
 from tantra_strategies.manifest import (
     BasketManifest,
     BasketRunResult,
@@ -115,7 +115,7 @@ from tantra_strategies.strategies.turtle import TurtleBreakout
 __version__ = "0.1.0"
 
 __all__ = [
-    "VYAAPAAR_AVAILABLE",
+    "TANTRA_AVAILABLE",
     "Alpha30Factor",
     "AssetClass",
     "Bar",
