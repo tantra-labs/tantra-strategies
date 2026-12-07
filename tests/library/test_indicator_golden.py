@@ -50,7 +50,16 @@ def _make(name, params):
     if name == "Stochastic":
         return Stochastic(params["period"], params["d_period"])
     # Reference classes defined in the generator (root gap 0016 step 4 additions).
-    for gname, gparams, factory in [*_gen._indicators(), *_gen._batch1(), *_gen._batch2(), *_gen._batch3(), *_gen._batch4(), *_gen._batch5(), *_gen._batch6(), *_gen._batch7()]:
+    for gname, gparams, factory in [
+        *_gen._indicators(),
+        *_gen._batch1(),
+        *_gen._batch2(),
+        *_gen._batch3(),
+        *_gen._batch4(),
+        *_gen._batch5(),
+        *_gen._batch6(),
+        *_gen._batch7(),
+    ]:
         if gname == name and gparams == params:
             return factory()
     raise AssertionError(name)
@@ -98,7 +107,12 @@ def test_regeneration_is_identical():
 
 
 _SIBLING_COPIES = {
-    "tantra-ffi": ROOT.parent / "tantra-ffi" / "python" / "tests" / "golden" / "indicator_parity.json",
+    "tantra-ffi": ROOT.parent
+    / "tantra-ffi"
+    / "python"
+    / "tests"
+    / "golden"
+    / "indicator_parity.json",
     "tantra-market": ROOT.parent
     / "tantra-market"
     / "crates"
@@ -113,7 +127,9 @@ _SIBLING_COPIES = {
 def test_sibling_golden_copy_is_identical(repo):
     copy = _SIBLING_COPIES[repo]
     if not copy.parent.is_dir():
-        pytest.skip(f"sibling checkout {repo} absent ({copy.parent}); run tools/sync_indicator_golden.py")
+        pytest.skip(
+            f"sibling checkout {repo} absent ({copy.parent}); run tools/sync_indicator_golden.py"
+        )
     assert copy.read_bytes() == GOLDEN.read_bytes(), (
         f"{repo} golden copy drifted; run python tools/sync_indicator_golden.py"
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, getcontext
@@ -203,21 +204,24 @@ class PsarRef:
         return self.sar
 
 
-# --- Batch-1 "no Rust twin" references (gap 0016): mirror the tantra-ffi wheel math, plain Decimal. ---
+# --- Batch-1 "no Rust twin" references (gap 0016): mirror tantra-ffi wheel math, Decimal. ---
 
 
 class EmaSmaRef:
     """EMA, alpha = 2/(n+1), seeded with the SMA of the first n values (wheel default seed)."""
 
     def __init__(self, n: int) -> None:
-        self.n, self.a, self.w, self.v = n, Decimal(2) / (n + 1), [], None
+        self.n = n
+        self.a = Decimal(2) / (n + 1)
+        self.w: list[Decimal] = []
+        self.v: Decimal | None = None
 
     def update(self, x: Decimal) -> Decimal | None:
         if self.v is None:
             self.w.append(x)
             if len(self.w) < self.n:
                 return None
-            self.v = sum(self.w) / self.n
+            self.v = sum(self.w, Decimal(0)) / self.n
         else:
             self.v = self.a * x + (1 - self.a) * self.v
         return self.v
@@ -279,7 +283,7 @@ class LsmaRef:
         self.n, self.k, self.w = n, n - 1 - offset, []
 
     def update(self, x: Decimal) -> Decimal | None:
-        self.w = (self.w + [x])[-self.n :]
+        self.w = ([*self.w, x])[-self.n :]
         if len(self.w) < self.n:
             return None
         n = self.n
@@ -318,8 +322,8 @@ class VwmaRef:
         self.n, self.cv, self.v = n, [], []
 
     def update(self, c: Decimal, v: Decimal) -> Decimal | None:
-        self.cv = (self.cv + [c * v])[-self.n :]
-        self.v = (self.v + [v])[-self.n :]
+        self.cv = ([*self.cv, c * v])[-self.n :]
+        self.v = ([*self.v, v])[-self.n :]
         if len(self.cv) < self.n:
             return None
         vol = sum(self.v, Decimal(0))
@@ -333,7 +337,7 @@ class MomentumRef:
         self.n, self.w = n, []
 
     def update(self, x: Decimal) -> Decimal | None:
-        self.w = (self.w + [x])[-(self.n + 1) :]
+        self.w = ([*self.w, x])[-(self.n + 1) :]
         return x - self.w[0] if len(self.w) == self.n + 1 else None
 
 
@@ -387,7 +391,7 @@ class AdRef:
 
 
 def _volumes(cname: str, n: int) -> list[Decimal]:
-    """Deterministic volumes; flat_gap_jump carries a zero-volume stretch (VWMA zero-window case)."""
+    """Deterministic volumes; flat_gap_jump has a zero-volume stretch (VWMA zero-window)."""
     out = [Decimal(1000 + ((i * 37) % 13) * 100) for i in range(n)]
     if cname == "flat_gap_jump":
         for i in range(10, 22):
@@ -431,7 +435,7 @@ class _Win:
         self.n, self.w = n, []
 
     def push(self, x: Decimal) -> list[Decimal] | None:
-        self.w = (self.w + [x])[-self.n :]
+        self.w = ([*self.w, x])[-self.n :]
         return self.w if len(self.w) == self.n else None
 
 
@@ -515,8 +519,8 @@ class _PairRef:
         prev, self.prev = self.prev, (c, b)
         if prev is None:
             return None
-        self.x = (self.x + [_ret(c, prev[0])])[-self.n :]
-        self.y = (self.y + [_ret(b, prev[1])])[-self.n :]
+        self.x = ([*self.x, _ret(c, prev[0])])[-self.n :]
+        self.y = ([*self.y, _ret(b, prev[1])])[-self.n :]
         return (self.x, self.y) if len(self.x) == self.n else None
 
 
@@ -603,7 +607,7 @@ class ChaikinVolRef:
         e = self.e.update(b[1] - b[2])
         if e is None:
             return None
-        self.h = (self.h + [e])[-(self.roc + 1) :]
+        self.h = ([*self.h, e])[-(self.roc + 1) :]
         if len(self.h) <= self.roc:
             return None
         old = self.h[0]
@@ -611,7 +615,7 @@ class ChaikinVolRef:
 
 
 def _benchmarks(cname: str, n: int) -> list[Decimal]:
-    """Deterministic benchmark closes; flat_gap_jump starts with a constant (zero-variance) stretch."""
+    """Deterministic benchmark closes; flat_gap_jump starts with a zero-variance stretch."""
     out = [Decimal(5000 + 9 * i + ((i * 53) % 19 - 9) * 11) / 100 for i in range(n)]
     if cname == "flat_gap_jump":
         for i in range(0, 30):
@@ -681,7 +685,7 @@ def replay_batch2(
     return vals
 
 
-# --- Batch-3 "no Rust twin" references (gap 0016): mirror the tantra-ffi wheel math, plain Decimal. ---
+# --- Batch-3 "no Rust twin" references (gap 0016): mirror tantra-ffi wheel math, Decimal. ---
 
 
 def _ma_ref(kind: str, n: int) -> Any:
@@ -699,7 +703,7 @@ class StochRsiRef:
         r = self.rsi.update(c)
         if r is None:
             return None
-        self.w = (self.w + [r])[-self.sl :]
+        self.w = ([*self.w, r])[-self.sl :]
         if len(self.w) < self.sl:
             return None
         hi, lo = max(self.w), min(self.w)
@@ -733,7 +737,7 @@ class ConnorsRef:
         rank = None
         if len(self.rocs) == self.rank:
             rank = Decimal(100) * sum(1 for v in self.rocs if v <= roc) / self.rank
-        self.rocs = (self.rocs + [roc])[-self.rank :]
+        self.rocs = ([*self.rocs, roc])[-self.rank :]
         return None if r is None or sr is None or rank is None else (r + sr + rank) / 3
 
 
@@ -770,8 +774,8 @@ class KdjRef:
         self.k, self.d = _ma_ref(kma, slowk), _ma_ref(dma, slowd)
 
     def update(self, b: list[Decimal]) -> dict[str, str] | None:
-        self.h = (self.h + [b[1]])[-self.n :]
-        self.lo = (self.lo + [b[2]])[-self.n :]
+        self.h = ([*self.h, b[1]])[-self.n :]
+        self.lo = ([*self.lo, b[2]])[-self.n :]
         if len(self.h) < self.n:
             return None
         hh, ll = max(self.h), min(self.lo)
@@ -805,14 +809,14 @@ class RvgiRef:
         self.num, self.den = SMA(n), SMA(n)
 
     def update(self, b: list[Decimal]) -> dict[str, str] | None:
-        self.co = (self.co + [b[3] - b[0]])[-4:]
-        self.hl = (self.hl + [b[1] - b[2]])[-4:]
+        self.co = ([*self.co, b[3] - b[0]])[-4:]
+        self.hl = ([*self.hl, b[1] - b[2]])[-4:]
         if len(self.co) < 4:
             return None
         n, d = self.num.update(_swma(self.co)), self.den.update(_swma(self.hl))
         if n is None or d is None:
             return None
-        self.r = (self.r + [n / d if d != 0 else Decimal(0)])[-4:]
+        self.r = ([*self.r, n / d if d != 0 else Decimal(0)])[-4:]
         if len(self.r) < 4:
             return None
         return {"rvgi": _s(self.r[-1]), "signal": _s(_swma(self.r))}
@@ -826,13 +830,13 @@ class ChandeKrollRef:
         self.h, self.lo, self.hs, self.ls = [], [], [], []
 
     def update(self, b: list[Decimal]) -> dict[str, str] | None:
-        self.h = (self.h + [b[1]])[-self.p :]
-        self.lo = (self.lo + [b[2]])[-self.p :]
+        self.h = ([*self.h, b[1]])[-self.p :]
+        self.lo = ([*self.lo, b[2]])[-self.p :]
         a = self.atr.update(make_bar(b))
         if a is None:
             return None
-        self.hs = (self.hs + [max(self.h) - self.x * a])[-self.q :]
-        self.ls = (self.ls + [min(self.lo) + self.x * a])[-self.q :]
+        self.hs = ([*self.hs, max(self.h) - self.x * a])[-self.q :]
+        self.ls = ([*self.ls, min(self.lo) + self.x * a])[-self.q :]
         if len(self.hs) < self.q:
             return None
         return {"long_stop": _s(max(self.hs)), "short_stop": _s(min(self.ls))}
@@ -978,7 +982,7 @@ def replay_batch3(
     return vals
 
 
-# --- Batch-4 "no Rust twin" references (gap 0016): mirror the tantra-ffi wheel math, plain Decimal. ---
+# --- Batch-4 "no Rust twin" references (gap 0016): mirror tantra-ffi wheel math, Decimal. ---
 # Transcendental results (exp/ln/log10 in Alma/Hurst/HistoricalVolatility/Choppiness) are compared
 # with a declared absolute tolerance of 1e-12 by the Rust and wheel parity tests (_B4_TOL_KINDS).
 # Statistics are two-pass over the window (the wheel's O(1) running-sum variants lose precision).
@@ -999,7 +1003,11 @@ class AlmaRef:
 
     def update(self, x: Decimal) -> Decimal | None:
         win = self.win.push(x)
-        return None if win is None else sum((a * b for a, b in zip(self.w, win)), Decimal(0))
+        return (
+            None
+            if win is None
+            else sum((a * b for a, b in zip(self.w, win, strict=True)), Decimal(0))
+        )
 
 
 class HurstRef:
@@ -1012,7 +1020,7 @@ class HurstRef:
         w = self.win.push(x)
         if w is None:
             return None
-        d = [b - a for a, b in zip(w, w[1:])]
+        d = [b - a for a, b in itertools.pairwise(w)]
         n = len(d)
         m = sum(d, Decimal(0)) / n
         s = (sum(((v - m) ** 2 for v in d), Decimal(0)) / n).sqrt()
@@ -1062,7 +1070,7 @@ class ChopRef:
 
 
 class CorrRef:
-    """Pearson correlation of close vs benchmark prices over n bars, clamped to [-1, 1]; 0 if flat."""
+    """Pearson correlation of close vs benchmark over n bars, clamped to [-1, 1]; 0 if flat."""
 
     def __init__(self, n: int) -> None:
         self.x, self.y = _Win(n), _Win(n)
@@ -1073,7 +1081,7 @@ class CorrRef:
             return None
         n = len(wx)
         mx, my = sum(wx, Decimal(0)) / n, sum(wy, Decimal(0)) / n
-        cov = sum(((a - mx) * (b - my) for a, b in zip(wx, wy)), Decimal(0))
+        cov = sum(((a - mx) * (b - my) for a, b in zip(wx, wy, strict=True)), Decimal(0))
         vx = sum(((a - mx) ** 2 for a in wx), Decimal(0))
         vy = sum(((b - my) ** 2 for b in wy), Decimal(0))
         if vx <= 0 or vy <= 0:
@@ -1116,7 +1124,7 @@ class FibRef:
             return None
         hi, low = max(h), min(lo)
         rng = hi - low
-        return {k: _s(hi - rng * r) for k, r in zip(_FIB, _FIB_RATIOS)}
+        return {k: _s(hi - rng * r) for k, r in zip(_FIB, _FIB_RATIOS, strict=True)}
 
 
 class LinRegRef:
@@ -1148,10 +1156,15 @@ class LinRegRef:
 
 
 class KlingerRef:
-    """Signed volume (+V if hlc3 >= previous hlc3) -> SMA-seeded EMA(fast) - EMA(slow), EMA signal."""
+    """Signed volume (+V if hlc3 >= prev) -> SMA-seeded EMA(fast) - EMA(slow), EMA signal."""
 
     def __init__(self, fast: int, slow: int, signal: int) -> None:
-        self.f, self.s, self.sig, self.prev = EmaSmaRef(fast), EmaSmaRef(slow), EmaSmaRef(signal), None
+        self.f, self.s, self.sig, self.prev = (
+            EmaSmaRef(fast),
+            EmaSmaRef(slow),
+            EmaSmaRef(signal),
+            None,
+        )
 
     def update(self, b: list[Decimal], vol: Decimal) -> dict[str, str] | None:
         tp = (b[1] + b[2] + b[3]) / 3
@@ -1302,7 +1315,7 @@ def replay_batch4(
 
 
 class MfiRef:
-    """Standard Money Flow Index: tp=(h+l+c)/3, raw=tp*v split by tp vs previous tp; first value after period+1 bars; no flow -> 50, only positive -> 100."""
+    """Standard Money Flow Index on tp*v split by tp vs prev (50 if 0 flow, 100 if + only)."""
 
     def __init__(self, n: int) -> None:
         self.n, self.prev, self.pos, self.neg = n, None, [], []
@@ -1313,8 +1326,8 @@ class MfiRef:
         if prev is None:
             return None
         raw = tp * vol
-        self.pos = (self.pos + [raw if tp > prev else Decimal(0)])[-self.n :]
-        self.neg = (self.neg + [raw if tp < prev else Decimal(0)])[-self.n :]
+        self.pos = ([*self.pos, raw if tp > prev else Decimal(0)])[-self.n :]
+        self.neg = ([*self.neg, raw if tp < prev else Decimal(0)])[-self.n :]
         if len(self.pos) < self.n:
             return None
         pos, neg = sum(self.pos, Decimal(0)), sum(self.neg, Decimal(0))
@@ -1339,7 +1352,7 @@ def replay_batch5(
 
 
 class KstRef:
-    """KST (TradingView): sum(w * SMA(ROC(r_i), s_i)) for w = 1..4, signal = SMA(kst); defaults 10/15/20/30, 10/10/10/15, 9."""
+    """KST: sum(w * SMA(ROC(r_i), s_i)) for w=1..4, signal=SMA(kst)."""
 
     def __init__(self, rocs: tuple[int, ...], smas: tuple[int, ...], signal: int) -> None:
         self.rocs = [RocRef(r) for r in rocs]
@@ -1368,21 +1381,30 @@ class FisherRef:
 
     def update(self, high: Decimal, low: Decimal) -> dict[str, str] | None:
         hl2 = (high + low) / 2
-        self.w = (self.w + [hl2])[-self.n :]
+        self.w = ([*self.w, hl2])[-self.n :]
         if len(self.w) < self.n:
             return None
         hi, lo = max(self.w), min(self.w)
-        v = Decimal("0.66") * ((hl2 - lo) / max(hi - lo, Decimal("0.001")) - Decimal("0.5")) + Decimal(
-            "0.67"
-        ) * self.v
-        v = Decimal("0.999") if v > Decimal("0.99") else Decimal("-0.999") if v < Decimal("-0.99") else v
-        fish = Decimal("0.5") * ((Decimal(1) + v) / (Decimal(1) - v)).ln() + Decimal("0.5") * self.fish
+        v = (
+            Decimal("0.66") * ((hl2 - lo) / max(hi - lo, Decimal("0.001")) - Decimal("0.5"))
+            + Decimal("0.67") * self.v
+        )
+        v = (
+            Decimal("0.999")
+            if v > Decimal("0.99")
+            else Decimal("-0.999")
+            if v < Decimal("-0.99")
+            else v
+        )
+        fish = (
+            Decimal("0.5") * ((Decimal(1) + v) / (Decimal(1) - v)).ln() + Decimal("0.5") * self.fish
+        )
         trigger, self.v, self.fish = self.fish, v, fish
         return {"fisher": _s(fish), "trigger": _s(trigger)}
 
 
 class VwapRef:
-    """Session VWAP on hlc3 reset on the IST day of an epoch-seconds ts; bands = vwap +/- mult * volume-weighted sd."""
+    """Session VWAP on hlc3 reset on IST day; bands = vwap +/- mult * vol-weighted sd."""
 
     def __init__(self, band_mult: Decimal) -> None:
         self.m, self.day = band_mult, None
@@ -1404,7 +1426,9 @@ class VwapRef:
         return {"vwap": _s(vw), "upper": _s(vw + self.m * sd), "lower": _s(vw - self.m * sd)}
 
 
-_VWAP_T0 = 1704110400  # 2024-01-01 12:00 UTC; hourly bars cross IST midnight (18:30 UTC) every 24 bars
+_VWAP_T0 = (
+    1704110400  # 2024-01-01 12:00 UTC; hourly bars cross IST midnight (18:30 UTC) every 24 bars
+)
 _VWAP_STEP = 3600
 
 
@@ -1413,7 +1437,7 @@ def _vwap_ts(n: int) -> list[int]:
 
 
 def _vwap_volumes(cname: str, n: int) -> list[Decimal]:
-    """Shared volumes; flat_gap_jump gets a zero-volume stretch across the first IST midnight (bars 5..12)."""
+    """Shared volumes; flat_gap_jump has zero volume across first IST midnight (bars 5..12)."""
     out = _volumes(cname, n)
     if cname == "flat_gap_jump":
         for i in range(5, 13):
@@ -1471,12 +1495,12 @@ class IchimokuRef:
 
     def update(self, high: Decimal, low: Decimal) -> dict[str, str] | None:
         w = max(self.n)
-        self.h = (self.h + [high])[-w:]
-        self.l = (self.l + [low])[-w:]
+        self.h = ([*self.h, high])[-w:]
+        self.l = ([*self.l, low])[-w:]
         if len(self.h) < w:
             return None
         t, k, sb = (self._mid(n) for n in self.n)
-        self.spans = (self.spans + [((t + k) / 2, sb)])[-self.disp :]
+        self.spans = ([*self.spans, ((t + k) / 2, sb)])[-self.disp :]
         if len(self.spans) < self.disp:
             return None
         a, b = self.spans[0]
@@ -1484,24 +1508,26 @@ class IchimokuRef:
 
 
 class PivotRef:
-    """Session pivots from the previous IST session's H/L/C (standard/fibonacci/camarilla/woodie)."""
+    """Session pivots from previous IST H/L/C (standard/fibonacci/camarilla/woodie)."""
 
     def __init__(self, mode: str) -> None:
         self.mode, self.day, self.levels = mode, None, None
         self.h = self.l = self.c = Decimal(0)
 
-    def _compute(self, h: Decimal, l: Decimal, c: Decimal) -> dict[str, str]:
-        r = h - l
-        p = (h + l + 2 * c) / 4 if self.mode == "woodie" else (h + l + c) / 3
+    def _compute(self, h: Decimal, lo: Decimal, c: Decimal) -> dict[str, str]:
+        r = h - lo
+        p = (h + lo + 2 * c) / 4 if self.mode == "woodie" else (h + lo + c) / 3
         if self.mode in ("standard", "woodie"):
-            v = (p, 2 * p - l, p + r, h + 2 * (p - l), 2 * p - h, p - r, l - 2 * (h - p))
+            v = (p, 2 * p - lo, p + r, h + 2 * (p - lo), 2 * p - h, p - r, lo - 2 * (h - p))
         elif self.mode == "fibonacci":
             a, b = Decimal("0.382"), Decimal("0.618")
             v = (p, p + a * r, p + b * r, p + r, p - a * r, p - b * r, p - r)
         else:
             k = Decimal("1.1") * r
             v = (p, c + k / 12, c + k / 6, c + k / 4, c - k / 12, c - k / 6, c - k / 4)
-        return dict(zip(("pp", "r1", "r2", "r3", "s1", "s2", "s3"), (_s(x) for x in v), strict=True))
+        return dict(
+            zip(("pp", "r1", "r2", "r3", "s1", "s2", "s3"), (_s(x) for x in v), strict=True)
+        )
 
     def update(self, high: Decimal, low: Decimal, close: Decimal, ts: int) -> dict[str, str] | None:
         day = (ts + 19800) // 86400

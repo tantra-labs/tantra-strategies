@@ -305,8 +305,10 @@ def _first_step_errors(manifest: dict[str, Any]) -> list[str]:
     shapes = _as_list(consumes.get("shape"))
     if shapes and not (set(shapes) & {"universe", "none"}):
         return [
-            f"{manifest.get('id')}: first step must consume 'universe' "
-            f"(a screen or signal); it consumes {consumes.get('shape')!r}"
+            (
+                f"{manifest.get('id')}: first step must consume 'universe' "
+                f"(a screen or signal); it consumes {consumes.get('shape')!r}"
+            )
         ]
     return []
 

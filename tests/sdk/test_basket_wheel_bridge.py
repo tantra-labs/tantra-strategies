@@ -27,10 +27,10 @@ class FakeIid:
 class FakeBar:
     instrument_id: FakeIid
     ts: dt.datetime
-    open: float
-    high: float
-    low: float
-    close: float
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
     volume: int = 100
 
 
@@ -91,7 +91,7 @@ class Basket(Strategy):
 
 def _bar(i: int, symbol: str) -> FakeBar:
     ts = dt.datetime(2026, 5, 4, tzinfo=dt.UTC) + dt.timedelta(days=i)
-    return FakeBar(FakeIid(symbol), ts, 100.0, 101.0, 99.0, 100.0)
+    return FakeBar(FakeIid(symbol), ts, Decimal(100), Decimal(101), Decimal(99), Decimal(100))
 
 
 def _flow() -> Any:

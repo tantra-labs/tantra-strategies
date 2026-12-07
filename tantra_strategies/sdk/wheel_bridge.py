@@ -23,7 +23,7 @@ import datetime as dt
 import logging
 from collections.abc import Callable, Mapping
 from decimal import Decimal
-from typing import Protocol, cast
+from typing import Generic, Protocol, TypeVar, cast
 
 from tantra_strategies.sdk.bar import Bar
 from tantra_strategies.sdk.context import SimulatedContext
@@ -52,49 +52,71 @@ def _check_advisory(advisory: bool) -> None:
 
 
 class WheelInstrument(Protocol):
-    symbol: str
-    exchange: object
+    @property
+    def symbol(self) -> str: ...
+    @property
+    def exchange(self) -> object: ...
+
+
+_Inst = TypeVar("_Inst", bound=WheelInstrument)
+_Inst_co = TypeVar("_Inst_co", bound=WheelInstrument, covariant=True)
+_Inst_contra = TypeVar("_Inst_contra", bound=WheelInstrument, contravariant=True)
 
 
 class WheelMoney(Protocol):
-    currency: object
-    amount: NumericScalar
+    @property
+    def currency(self) -> object: ...
+    @property
+    def amount(self) -> NumericScalar: ...
 
 
-class WheelBaseline(Protocol):
-    holdings_value: Mapping[WheelInstrument, WheelMoney]
-    sectors: Mapping[WheelInstrument, str]
-    sector_caps: Mapping[str, Decimal]
-    default_sector_cap: Decimal | None
+class WheelBaseline(Protocol[_Inst]):
+    @property
+    def holdings_value(self) -> Mapping[_Inst, WheelMoney]: ...
+    @property
+    def sectors(self) -> Mapping[_Inst, str]: ...
+    @property
+    def sector_caps(self) -> Mapping[str, Decimal]: ...
+    @property
+    def default_sector_cap(self) -> Decimal | None: ...
 
 
 class WheelCashFlow(Protocol):
-    date: dt.date
-    amount: WheelMoney
-    installment: int
+    @property
+    def date(self) -> dt.date: ...
+    @property
+    def amount(self) -> WheelMoney: ...
+    @property
+    def installment(self) -> int: ...
 
 
-class WheelContext(Protocol):
-    def busy(self, instrument_id: WheelInstrument) -> bool: ...
+class WheelContext(Protocol[_Inst_contra]):
+    def busy(self, instrument_id: _Inst_contra, /) -> bool: ...
     def cash(self) -> WheelMoney: ...
-    def portfolio_baseline(self) -> WheelBaseline | None: ...
+    def portfolio_baseline(self) -> WheelBaseline[WheelInstrument] | None: ...
 
 
-class WheelBar(Protocol):
-    instrument_id: WheelInstrument
-    ts: TimestampValue
-    open: NumericScalar
-    high: NumericScalar
-    low: NumericScalar
-    close: NumericScalar
+class WheelBar(Protocol[_Inst_co]):
+    @property
+    def instrument_id(self) -> _Inst_co: ...
+    @property
+    def ts(self) -> TimestampValue: ...
+    @property
+    def open(self) -> NumericScalar: ...
+    @property
+    def high(self) -> NumericScalar: ...
+    @property
+    def low(self) -> NumericScalar: ...
+    @property
+    def close(self) -> NumericScalar: ...
 
 
-class WheelHost(Protocol):
-    def buy(self, instrument_id: WheelInstrument, quantity: Decimal) -> object: ...
+class WheelHost(Protocol[_Inst_contra]):
+    def buy(self, instrument_id: _Inst_contra, quantity: Decimal, /) -> object: ...
 
-    def sell(self, instrument_id: WheelInstrument, quantity: Decimal) -> object: ...
+    def sell(self, instrument_id: _Inst_contra, quantity: Decimal, /) -> object: ...
 
-    def position(self, instrument_id: WheelInstrument) -> NumericScalar: ...
+    def position(self, instrument_id: _Inst_contra, /) -> NumericScalar: ...
 
 
 class SceneEmittingStrategy(Protocol):
@@ -158,7 +180,7 @@ class WheelSdkBridge:
         strategy.on_start()
         self._strategy = strategy
 
-    def on_wheel_bar(self, host: WheelHost, bar: WheelBar) -> None:
+    def on_wheel_bar(self, host: WheelHost[_Inst], bar: WheelBar[_Inst]) -> None:
         if self._strategy is None:
             self.start()
         assert self._strategy is not None
@@ -188,9 +210,9 @@ class WheelSdkBridge:
         self._strategy.on_bar(sdk_bar)
         self.reconcile(host, iid)
 
-    def reconcile(self, host: WheelHost, iid: WheelInstrument) -> None:
+    def reconcile(self, host: WheelHost[_Inst], iid: _Inst) -> None:
         """Bring the host position to the SDK position (no-op while the host is busy)."""
-        ctx = cast(WheelContext | None, getattr(host, "ctx", None))
+        ctx = cast(WheelContext[_Inst] | None, getattr(host, "ctx", None))
         if ctx is not None and ctx.busy(iid):
             return  # pending host intent: retry on the next bar, never drop the delta
         target = self._sim.position(self._instrument)
@@ -220,7 +242,7 @@ def _require_inr(currency: object, what: str) -> None:
         raise ValueError(f"{what} is in {code}; the SDK bridge supports INR only")
 
 
-class BasketWheelSdkBridge:
+class BasketWheelSdkBridge(Generic[_Inst]):
     """Run a multi-instrument SDK strategy inside a wheel strategy host.
 
     Mirrors :class:`WheelSdkBridge` for baskets: every wheel bar is mapped to an SDK
@@ -238,17 +260,17 @@ class BasketWheelSdkBridge:
         self._factory = factory
         self._sim = SimulatedContext()
         self._strategy: Strategy | None = None
-        self._iids: dict[str, WheelInstrument] = {}
+        self._iids: dict[str, _Inst] = {}
 
     @property
     def sdk_strategy(self) -> Strategy | None:
         return self._strategy
 
-    def start(self, host: WheelHost) -> None:
+    def start(self, host: WheelHost[_Inst]) -> None:
         _check_advisory(self._advisory)
         self._sim = SimulatedContext()
         self._iids = {}
-        ctx = cast(WheelContext | None, getattr(host, "ctx", None))
+        ctx = cast(WheelContext[_Inst] | None, getattr(host, "ctx", None))
         if ctx is not None:
             cash = ctx.cash()
             _require_inr(cash.currency, "host cash")
@@ -276,7 +298,7 @@ class BasketWheelSdkBridge:
         strategy.on_start()
         self._strategy = strategy
 
-    def on_wheel_bar(self, host: WheelHost, bar: WheelBar) -> None:
+    def on_wheel_bar(self, host: WheelHost[_Inst], bar: WheelBar[_Inst]) -> None:
         if self._strategy is None:
             self.start(host)
         assert self._strategy is not None
@@ -298,7 +320,7 @@ class BasketWheelSdkBridge:
         self._strategy.on_bar(sdk_bar)
         self.reconcile_all(host)
 
-    def on_wheel_cashflow(self, host: WheelHost, flow: WheelCashFlow) -> None:
+    def on_wheel_cashflow(self, host: WheelHost[_Inst], flow: WheelCashFlow) -> None:
         _require_inr(flow.amount.currency, "cash flow")
         event = CashFlowEvent(
             date=flow.date,
@@ -315,9 +337,9 @@ class BasketWheelSdkBridge:
             self._strategy.on_order_event(order_event)
         self.reconcile_all(host)
 
-    def reconcile_all(self, host: WheelHost) -> None:
+    def reconcile_all(self, host: WheelHost[_Inst]) -> None:
         """Bring every known host position to the SDK position (busy instruments retry later)."""
-        ctx = cast(WheelContext | None, getattr(host, "ctx", None))
+        ctx = cast(WheelContext[_Inst] | None, getattr(host, "ctx", None))
         for instrument in sorted(self._iids):
             iid = self._iids[instrument]
             if ctx is not None and ctx.busy(iid):

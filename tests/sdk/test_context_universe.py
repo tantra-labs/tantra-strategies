@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -93,9 +94,9 @@ def test_strategy_on_rebalance_and_basket_manifest_universe() -> None:
     seen: list[tuple[str, ...]] = []
 
     class RotationStrat(Strategy):
-        universe = Parameter(default="NIFTY50")
+        universe_name = Parameter(default="NIFTY50")
 
-        def on_rebalance(self, universe_snapshot: tuple[str, ...] | list[str]) -> None:
+        def on_rebalance(self, universe_snapshot: Sequence[str]) -> None:
             seen.append(tuple(universe_snapshot))
 
     sim = SimulatedContext()

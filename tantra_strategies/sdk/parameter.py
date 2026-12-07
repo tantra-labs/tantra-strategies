@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from decimal import Decimal, InvalidOperation
-from typing import Any, Generic, Literal, TypeVar, overload
+from typing import Any, Generic, Literal, TypeVar, cast, overload
 
 T = TypeVar("T")
 ParamKind = Literal["int", "decimal", "bool", "str", "enum"]
@@ -84,7 +84,7 @@ class Parameter(Generic[T]):
     def __get__(self, instance: object | None, owner: type | None = None) -> Parameter[T] | T:
         if instance is None:
             return self
-        return instance.__dict__.get(self._name, self.default)  # type: ignore[no-any-return]
+        return cast(T, instance.__dict__.get(self._name, self.default))
 
     def __set__(self, instance: object, value: T) -> None:
         self.validate(value)

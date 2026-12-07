@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import FrozenInstanceError
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -19,6 +19,15 @@ from tantra_strategies.sdk import (
 )
 from tantra_strategies.sdk.context import LevelsUnavailable, OptionsUnavailable
 from tantra_strategies.sdk.levels import LevelMap, OptionsSnapshot
+from tantra_strategies.sdk.portfolio import PortfolioBaseline, PortfolioUnavailable
+from tantra_strategies.sdk.universe import (
+    ClassificationUnavailable,
+    InstrumentClassification,
+    ScreenQuery,
+    ScreenResult,
+    ScreenUnavailable,
+    UniverseUnavailable,
+)
 
 
 def make_ticks(
@@ -180,6 +189,21 @@ class BareContext:
 
     def options_snapshot(self, instrument: str, expiry: str | None = None) -> OptionsSnapshot:
         raise OptionsUnavailable("no options seeded; tracked by tantra-data/docs/gaps/0016")
+
+    def cash(self) -> Decimal:
+        raise PortfolioUnavailable("no cash seeded")
+
+    def portfolio_baseline(self) -> PortfolioBaseline:
+        raise PortfolioUnavailable("no baseline seeded")
+
+    def universe(self, name: str, as_of: date | None = None) -> list[str]:
+        raise UniverseUnavailable("no universe seeded")
+
+    def classification(self, instrument: str) -> InstrumentClassification:
+        raise ClassificationUnavailable("no classification seeded")
+
+    def screen(self, query: str | ScreenQuery) -> ScreenResult:
+        raise ScreenUnavailable("no screen seeded")
 
     def submit(self, request: OrderRequest) -> OrderEvent:
         event = OrderEvent(

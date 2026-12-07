@@ -20,10 +20,10 @@ class FakeIid:
 class FakeBar:
     instrument_id: FakeIid
     ts: dt.datetime
-    open: float
-    high: float
-    low: float
-    close: float
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
     volume: int = 100
 
 
@@ -82,9 +82,10 @@ class Scripted(Strategy):
         return OverlayScene(strategy_id="scripted", symbol=self.instrument, timeframe="1m")
 
 
-def _bar(i: int, price: float = 100.0, iid: FakeIid | None = None) -> FakeBar:
+def _bar(i: int, price: Decimal | str | int = Decimal(100), iid: FakeIid | None = None) -> FakeBar:
+    px = price if isinstance(price, Decimal) else Decimal(str(price))
     ts = dt.datetime(2026, 5, 4, 9, 15, tzinfo=dt.UTC) + dt.timedelta(minutes=i)
-    return FakeBar(iid or FakeIid(), ts, price, price + 1, price - 1, price)
+    return FakeBar(iid or FakeIid(), ts, px, px + 1, px - 1, px)
 
 
 def _bridge() -> WheelSdkBridge:
@@ -110,8 +111,8 @@ def test_filled_bracket_leg_is_forwarded() -> None:
     bridge.start()
     bridge.on_wheel_bar(host, _bar(0))
     bridge.on_wheel_bar(host, _bar(1))
-    bridge.on_wheel_bar(host, _bar(2, price=100.0))
-    bridge.on_wheel_bar(host, _bar(3, price=250.0))  # target leg fills intrabar
+    bridge.on_wheel_bar(host, _bar(2, price=Decimal(100)))
+    bridge.on_wheel_bar(host, _bar(3, price=Decimal(250)))  # target leg fills intrabar
     assert host.calls == [("buy", Decimal(3)), ("sell", Decimal(3))]
 
 

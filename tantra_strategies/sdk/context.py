@@ -377,7 +377,7 @@ class SimulatedContext:
         pending = sorted(cashflows, key=lambda e: (e.date, e.installment))
         strategy.on_start()  # type: ignore[attr-defined]
         last_universe: tuple[str, ...] | None = None
-        uni_name = getattr(strategy, "universe", None)
+        uni_name = getattr(strategy, "universe_name", None) or getattr(strategy, "universe", None)
         on_rebalance = getattr(strategy, "on_rebalance", None)
         for bar in bars:
             self.feed(bar)
