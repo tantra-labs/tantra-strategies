@@ -1568,6 +1568,95 @@ def replay_batch7(name: str, ind: Any, bars: list[list[Decimal]], tss: list[int]
     return [ind.update(b[1], b[2], b[3], t) for b, t in zip(bars, tss, strict=True)]
 
 
+class EmaFirstRef:
+    """EMA, alpha = 2/(n+1), seeded with the first value (crate canonical `Ema`, emits from bar 1)."""
+
+    def __init__(self, n: int) -> None:
+        self.a = Decimal(2) / (n + 1)
+        self.v: Decimal | None = None
+
+    def update(self, x: Decimal) -> Decimal:
+        self.v = x if self.v is None else self.a * x + (1 - self.a) * self.v
+        return self.v
+
+
+class TrixRef:
+    """TRIX: 100 * (ema3 - ema3[1]) / ema3[1] of a triple first-value-seeded EMA; a zero base gives 0."""
+
+    def __init__(self, n: int) -> None:
+        self.e = [EmaFirstRef(n) for _ in range(3)]
+        self.prev: Decimal | None = None
+
+    def update(self, close: Decimal) -> str | None:
+        x = close
+        for e in self.e:
+            x = e.update(x)
+        prev, self.prev = self.prev, x
+        if prev is None:
+            return None
+        return _s(Decimal(0) if prev == 0 else (x - prev) / prev * 100)
+
+
+class MassIndexRef:
+    """Mass Index (Dorsey): rolling sum over n of EMA9(H-L) / EMA9(EMA9(H-L)); a zero denominator gives 0."""
+
+    def __init__(self, n: int) -> None:
+        self.n, self.e1, self.e2, self.r = n, EmaFirstRef(9), EmaFirstRef(9), []
+
+    def update(self, high: Decimal, low: Decimal) -> str | None:
+        a = self.e1.update(max(high - low, Decimal(0)))
+        b = self.e2.update(a)
+        self.r = ([*self.r, Decimal(0) if b == 0 else a / b])[-self.n :]
+        return _s(sum(self.r, Decimal(0))) if len(self.r) == self.n else None
+
+
+class ElderRayRef:
+    """Elder Ray: bull = high - EMA(close), bear = low - EMA(close); first-value-seeded EMA, emits from bar 1."""
+
+    def __init__(self, n: int) -> None:
+        self.e = EmaFirstRef(n)
+
+    def update(self, high: Decimal, low: Decimal, close: Decimal) -> dict[str, str]:
+        t = self.e.update(close)
+        return {"bull_power": _s(high - t), "bear_power": _s(low - t)}
+
+
+class CprRef:
+    """Central Pivot Range from the H/L/C fed on each call: pivot=(H+L+C)/3, bc=(H+L)/2, tc=2*pivot-bc, width=|tc-bc|."""
+
+    def update(self, high: Decimal, low: Decimal, close: Decimal) -> dict[str, str]:
+        pivot = (high + low + close) / 3
+        bc = (high + low) / 2
+        tc = 2 * pivot - bc
+        return {"pivot": _s(pivot), "bc": _s(bc), "tc": _s(tc), "width": _s(abs(tc - bc))}
+
+
+_TRIX_PERIODS = (15, 5)
+_MASS_PERIODS = (25, 10)
+_ELDER_PERIODS = (13, 5)
+
+
+def _batch8() -> list[tuple[str, dict[str, Any], Any]]:
+    out: list[tuple[str, dict[str, Any], Any]] = []
+    for n in _TRIX_PERIODS:
+        out.append(("Trix", {"period": n}, lambda n=n: TrixRef(n)))
+    for n in _MASS_PERIODS:
+        out.append(("MassIndex", {"period": n}, lambda n=n: MassIndexRef(n)))
+    for n in _ELDER_PERIODS:
+        out.append(("ElderRay", {"period": n}, lambda n=n: ElderRayRef(n)))
+    out.append(("Cpr", {}, lambda: CprRef()))
+    return out
+
+
+def replay_batch8(name: str, ind: Any, closes: list[Decimal], bars: list[list[Decimal]]) -> list[Any]:
+    """Replay a batch-8 reference indicator (Trix: close; MassIndex: high/low; ElderRay/Cpr: high/low/close)."""
+    if name == "Trix":
+        return [ind.update(c) for c in closes]
+    if name == "MassIndex":
+        return [ind.update(b[1], b[2]) for b in bars]
+    return [ind.update(b[1], b[2], b[3]) for b in bars]
+
+
 def _indicators() -> list[tuple[str, dict[str, Any], Any]]:
     return [
         ("SMA", {"period": 5}, lambda: SMA(5)),
@@ -1775,6 +1864,19 @@ def build() -> dict[str, Any]:
                 case["timestamps"] = tss
             case["values"] = replay_batch7(name, factory(), bars, tss)
             cases.append(case)
+    for cname, closes in _batch4_closes().items():
+        bars = _bars4(closes)
+        for name, params, factory in _batch8():
+            cases.append(
+                {
+                    "case": cname,
+                    "indicator": name,
+                    "params": params,
+                    "closes": [_s(c) for c in closes],
+                    "bars": [[_s(x) for x in row] for row in bars],
+                    "values": replay_batch8(name, factory(), closes, bars),
+                }
+            )
     return {
         "source": "tantra_library (tools/gen_indicator_golden.py), Decimal arithmetic",
         "decimal_prec": PREC,

@@ -59,6 +59,7 @@ def _make(name, params):
         *_gen._batch5(),
         *_gen._batch6(),
         *_gen._batch7(),
+        *_gen._batch8(),
     ]:
         if gname == name and gparams == params:
             return factory()
@@ -98,6 +99,8 @@ def test_replay_matches_golden(case):
     elif case["indicator"] in {n for n, _, _ in _gen._batch7()}:
         tss = case.get("timestamps", [0] * len(closes))
         assert _gen.replay_batch7(case["indicator"], ind, bars, tss) == case["values"]
+    elif case["indicator"] in {n for n, _, _ in _gen._batch8()}:
+        assert _gen.replay_batch8(case["indicator"], ind, closes, bars) == case["values"]
     else:
         assert _gen.replay(case["indicator"], ind, closes, bars) == case["values"]
 
