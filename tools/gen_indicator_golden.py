@@ -1456,6 +1456,92 @@ def replay_batch6(
     return vals
 
 
+class IchimokuRef:
+    """Ichimoku cloud as plotted on the current bar: spans computed displacement-1 bars earlier."""
+
+    def __init__(self, tenkan: int, kijun: int, senkou_b: int, displacement: int) -> None:
+        self.n = (tenkan, kijun, senkou_b)
+        self.disp = displacement
+        self.h: list[Decimal] = []
+        self.l: list[Decimal] = []
+        self.spans: list[tuple[Decimal, Decimal]] = []
+
+    def _mid(self, n: int) -> Decimal:
+        return (max(self.h[-n:]) + min(self.l[-n:])) / 2
+
+    def update(self, high: Decimal, low: Decimal) -> dict[str, str] | None:
+        w = max(self.n)
+        self.h = (self.h + [high])[-w:]
+        self.l = (self.l + [low])[-w:]
+        if len(self.h) < w:
+            return None
+        t, k, sb = (self._mid(n) for n in self.n)
+        self.spans = (self.spans + [((t + k) / 2, sb)])[-self.disp :]
+        if len(self.spans) < self.disp:
+            return None
+        a, b = self.spans[0]
+        return {"span_a": _s(a), "span_b": _s(b)}
+
+
+class PivotRef:
+    """Session pivots from the previous IST session's H/L/C (standard/fibonacci/camarilla/woodie)."""
+
+    def __init__(self, mode: str) -> None:
+        self.mode, self.day, self.levels = mode, None, None
+        self.h = self.l = self.c = Decimal(0)
+
+    def _compute(self, h: Decimal, l: Decimal, c: Decimal) -> dict[str, str]:
+        r = h - l
+        p = (h + l + 2 * c) / 4 if self.mode == "woodie" else (h + l + c) / 3
+        if self.mode in ("standard", "woodie"):
+            v = (p, 2 * p - l, p + r, h + 2 * (p - l), 2 * p - h, p - r, l - 2 * (h - p))
+        elif self.mode == "fibonacci":
+            a, b = Decimal("0.382"), Decimal("0.618")
+            v = (p, p + a * r, p + b * r, p + r, p - a * r, p - b * r, p - r)
+        else:
+            k = Decimal("1.1") * r
+            v = (p, c + k / 12, c + k / 6, c + k / 4, c - k / 12, c - k / 6, c - k / 4)
+        return dict(zip(("pp", "r1", "r2", "r3", "s1", "s2", "s3"), (_s(x) for x in v), strict=True))
+
+    def update(self, high: Decimal, low: Decimal, close: Decimal, ts: int) -> dict[str, str] | None:
+        day = (ts + 19800) // 86400
+        if self.day is None:
+            self.day, self.h, self.l = day, high, low
+        elif day != self.day:
+            self.levels = self._compute(self.h, self.l, self.c)
+            self.day, self.h, self.l = day, high, low
+        else:
+            self.h, self.l = max(self.h, high), min(self.l, low)
+        self.c = close
+        return self.levels
+
+
+_ICHIMOKU_PARAMS = ((9, 26, 52, 26), (2, 3, 5, 1), (5, 3, 8, 4), (4, 9, 20, 10))
+_PIVOT_MODES = ("standard", "fibonacci", "camarilla", "woodie")
+
+
+def _batch7() -> list[tuple[str, dict[str, Any], Any]]:
+    out: list[tuple[str, dict[str, Any], Any]] = []
+    for t, k, sb, d in _ICHIMOKU_PARAMS:
+        out.append(
+            (
+                "Ichimoku",
+                {"tenkan": t, "kijun": k, "senkou_b": sb, "displacement": d},
+                lambda t=t, k=k, sb=sb, d=d: IchimokuRef(t, k, sb, d),
+            )
+        )
+    for m in _PIVOT_MODES:
+        out.append(("PivotPoints", {"mode": m}, lambda m=m: PivotRef(m)))
+    return out
+
+
+def replay_batch7(name: str, ind: Any, bars: list[list[Decimal]], tss: list[int]) -> list[Any]:
+    """Replay a batch-7 reference indicator (Ichimoku: high/low; PivotPoints: high/low/close/ts)."""
+    if name == "Ichimoku":
+        return [ind.update(b[1], b[2]) for b in bars]
+    return [ind.update(b[1], b[2], b[3], t) for b, t in zip(bars, tss, strict=True)]
+
+
 def _indicators() -> list[tuple[str, dict[str, Any], Any]]:
     return [
         ("SMA", {"period": 5}, lambda: SMA(5)),
@@ -1647,6 +1733,21 @@ def build() -> dict[str, Any]:
                 case["volumes"] = [_s(v) for v in vols]
                 case["timestamps"] = tss
             case["values"] = replay_batch6(name, factory(), closes, bars, vols, tss)
+            cases.append(case)
+    for cname, closes in _batch4_closes().items():
+        bars = _bars4(closes)
+        tss = _vwap_ts(len(closes))
+        for name, params, factory in _batch7():
+            case = {
+                "case": cname,
+                "indicator": name,
+                "params": params,
+                "closes": [_s(c) for c in closes],
+                "bars": [[_s(x) for x in row] for row in bars],
+            }
+            if name == "PivotPoints":
+                case["timestamps"] = tss
+            case["values"] = replay_batch7(name, factory(), bars, tss)
             cases.append(case)
     return {
         "source": "tantra_library (tools/gen_indicator_golden.py), Decimal arithmetic",
