@@ -1,38 +1,15 @@
-# `tantra-strategies` Agent Guidelines & Architecture Invariants
+# tantra-strategies (L6)
+Canonical Python strategy catalog (default home for new indicator/strategy work): ported StockSharp strategies (market making, arbitrage, TWAP/VWAP slicers, Turtle, risk parity) on the `tantra.Strategy` SDK.
 
-**Subsystem**: Strategies (Production Strategy Catalog)
-**Language**: Python
-**Primary Responsibility**: Ported StockSharp strategies, algorithmic execution models, and quantitative alphas.
+## Invariants
+- Tunables are declarative `Parameter(default=..., min=..., max=..., step=...)`.
+- Same class runs on historical Parquet and live feeds (research-live parity); lifecycle hooks `on_start/on_bar/on_tick/on_order_event/on_stop`.
+- `decimal.Decimal` for prices, stops, quantities.
+- Tests only in `tests/`; red-green-refactor per strategy.
 
----
+## Required skills & rules
+- Skills: `simplify`, `code-review` (reviewer pass after non-trivial implementation).
+- Rules (auto-load on matching files): testing-and-verification, coding-and-ddd (Decimal from strings, never floats), interface-first-and-modularity; plus gap-tracking/handoff-hygiene when touching `docs/{gaps,plans}` or `.agents/HANDOFF.md`.
 
-## 1. Role & Architectural Hints
-* `tantra-strategies` is the canonical strategy repository:
-  1. **Python-First Strategy SDK**: Inherits from `tantra.Strategy`.
-  2. **Ported StockSharp Strategies**: Quoting, Arbitrage, Market Making, TWAP/VWAP slicers, Turtle breakout, and Risk Parity.
-  3. **Declarative Parameters**: All tunable inputs must use `Parameter(default=..., min=..., max=..., step=...)`.
-  4. **Strict Research-Live Parity**: The exact same strategy class executes against historical Parquet bars and live WebSocket feeds.
-* **Idea Inheritance**:
-  - **Jesse**: Clean strategy lifecycle hooks (`on_start`, `on_bar`, `on_tick`, `on_order_event`, `on_stop`).
-  - **StockSharp**: Quantitative order execution styles and hedging logic.
-
----
-
-## 2. Coding Guidelines (DDD & TDD)
-* **Zero Floats Policy**: Use `decimal.Decimal` for prices, stop levels, and quantities.
-* **TDD & Parallel Test Directory Rule (MANDATORY)**:
-  - Tests live in `tests/` parallel to `src/`, or in a `src/tests/` module directory (e.g. `tests/unit/`, `tests/integration/`).
-  - Red-Green-Refactor cycle on every strategy implementation.
-
----
-
-## 3. Development & CI Workflow
-* **Linting & Formatting**:
-  ```bash
-  ruff check .
-  ruff format --check .
-  ```
-* **Testing**:
-  ```bash
-  pytest -q
-  ```
+## Verify
+`ruff check . && ruff format --check . && mypy --strict && pytest -v`
