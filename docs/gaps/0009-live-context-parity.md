@@ -2,7 +2,7 @@
 
 **Status**: open (narrowed 2026-12-03)
 **Filed**: 2026-11-23 — workspace design review (root plan 0021) · **Kind**: design-flaw · **Severity**: high
-**Plan**: [0006](../plans/0006-design-review-2026-11.md)
+**Plan**: [0006](../plans/README.md#implemented-plans)
 
 ## Done (`c81cdba`, root gap 0013)
 
