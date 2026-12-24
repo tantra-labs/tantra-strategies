@@ -1,0 +1,447 @@
+//@version=5
+// Educational reconstruction of publicly described concepts. Not financial advice.
+// Pine zones are proxies (P1 ATR / P2 PD-range); exact per-minute percentiles live in Python.
+// All signals evaluated strictly on barstate.isconfirmed (zero repainting, no pyramiding).
+
+strategy("EE-Club-v2.0", overlay=true, pyramiding=0, calc_on_every_tick=false, process_orders_on_close=false, max_labels_count=500, max_lines_count=500, initial_capital=1000000, default_qty_type=strategy.fixed)
+
+// ============================================================================
+// Configuration Inputs (M1-M8)
+// ============================================================================
+grp_m1 = "M1 Session Context"
+is_expiry_day      = input.bool(false, "Is Expiry Day", group=grp_m1)
+skip_expiry        = input.bool(false, "Skip Expiry Days (F9)", group=grp_m1)
+first_candle_bias  = input.bool(false, "First Candle In-Zone Directional Filter (F10)", group=grp_m1)
+
+grp_m2 = "M2 Zone Proxy (Python holds exact N=120 percentiles)"
+zone_proxy_mode    = input.string("P1_ATR", "Zone Proxy", options=["P1_ATR", "P2_PD_RANGE"], group=grp_m2)
+ku_mult            = input.float(1.0, "Upper Multiplier (k_u)", minval=0.1, step=0.05, group=grp_m2)
+kd_mult            = input.float(1.0, "Lower Multiplier (k_d)", minval=0.1, step=0.05, group=grp_m2)
+hw_mode            = input.string("ATR_1M", "Orange/Green Bar Thickness Mode", options=["ATR_1M", "FIXED_PTS", "PCT_DAILY"], group=grp_m2)
+hw_atr_mult        = input.float(0.35, "Bar Half-Width (ATR 1m Mult)", minval=0.05, step=0.05, group=grp_m2)
+hw_fixed_pts       = input.float(5.0, "Bar Total Width (Fixed Points)", minval=0.5, step=0.5, group=grp_m2)
+hw_daily_mult      = input.float(0.03, "Bar Daily Proxy Mult", minval=0.005, step=0.005, group=grp_m2)
+strike_step_in     = input.float(50.0, "Strike Interval", minval=1.0, step=5.0, group=grp_m2)
+
+grp_m3 = "M3 Blue Line Engine (Magical Number)"
+bl_variant         = input.string("A", "Blue Line Variant", options=["A", "B", "C", "D", "E"], group=grp_m3)
+bl_d_weight        = input.float(0.3, "Variant D Anchor Weight (w)", minval=0.0, maxval=1.0, step=0.05, group=grp_m3)
+
+grp_m4 = "M4 Validation Engine"
+val_mode           = input.string("any", "Validation Mode", options=["any", "doji", "pinbar", "engulfing", "bull_sash"], group=grp_m4)
+vol_mult           = input.float(1.5, "Volume Multiplier vs SMA(20)", minval=0.5, step=0.1, group=grp_m4)
+zone_sl_mode       = input.string("ZONE_EDGE", "Stop-Loss Mode", options=["ZONE_EDGE", "ZONE_ATR_BUF"], group=grp_m4)
+
+grp_m6 = "M6 Signal & Risk Engine"
+enable_s1          = input.bool(true, "Enable S1 Zone Reversion", group=grp_m6)
+enable_s2          = input.bool(true, "Enable S2 BL Pullback", group=grp_m6)
+enable_s3          = input.bool(true, "Enable S3 Zone Breakout", group=grp_m6)
+enable_s4          = input.bool(true, "Enable S4 BL Reclaim/Lose", group=grp_m6)
+enable_s5          = input.bool(false, "Enable S5 Strike Rejection (Default Off)", group=grp_m6)
+risk_pct           = input.float(0.75, "Risk % Per Trade", minval=0.1, maxval=3.0, step=0.05, group=grp_m6)
+max_stagnant_bars  = input.int(30, "Time Stop (bars)", minval=5, maxval=120, group=grp_m6)
+
+// ============================================================================
+// M1 — Session Context
+// ============================================================================
+ist_day_change = ta.change(time("D", "0915-1530", "Asia/Kolkata")) != 0
+in_session     = not na(time(timeframe.period, "0915-1530", "Asia/Kolkata"))
+late_block     = na(time(timeframe.period, "0915-1459", "Asia/Kolkata"))
+square_off     = not na(time(timeframe.period, "1515-1530", "Asia/Kolkata"))
+
+var float O_anchor     = na
+var int   m_bar        = 0
+var float sess_high    = na
+var float sess_low     = na
+var int   trades_today = 0
+var int   losses_today = 0
+var float day_start_eq = strategy.equity
+
+if ist_day_change
+    O_anchor     := close
+    m_bar        := 1
+    sess_high    := high
+    sess_low     := low
+    trades_today := 0
+    losses_today := 0
+    day_start_eq := strategy.equity
+else
+    m_bar     += 1
+    sess_high := na(sess_high) ? high : math.max(sess_high, high)
+    sess_low  := na(sess_low)  ? low  : math.min(sess_low,  low)
+    if na(O_anchor)
+        O_anchor := close
+
+daily_atr14 = request.security(syminfo.tickerid, "D", ta.atr(14)[1], lookahead=barmerge.lookahead_off)
+daily_close = request.security(syminfo.tickerid, "D", close[1], lookahead=barmerge.lookahead_off)
+pdo         = request.security(syminfo.tickerid, "D", open[1], lookahead=barmerge.lookahead_off)
+pdh         = request.security(syminfo.tickerid, "D", high[1], lookahead=barmerge.lookahead_off)
+pdl         = request.security(syminfo.tickerid, "D", low[1], lookahead=barmerge.lookahead_off)
+pdc         = request.security(syminfo.tickerid, "D", close[1], lookahead=barmerge.lookahead_off)
+
+daily_atr_pct = not na(daily_close) and daily_close > 0 ? (daily_atr14 / daily_close) * 100.0 : 1.0
+regime        = daily_atr_pct < 0.4 ? "LOW" : (daily_atr_pct > 2.0 ? "HIGH" : "NORM")
+
+atr20_1m  = math.max(nz(ta.atr(20), high - low), 0.01)
+[_, _, adx14_1m] = ta.dmi(14, 14)
+sma_vol20 = ta.sma(volume, 20)
+
+// ============================================================================
+// M2 — Zone Engine (Proxies P1 / P2; exact percentiles live in Python)
+// ============================================================================
+pd_range  = math.max(nz(pdh - pdl, daily_atr14), atr20_1m)
+alpha_mul = regime == "LOW" ? 1.25 : 1.0
+
+zone_dist_u = zone_proxy_mode == "P1_ATR" ? ku_mult * nz(daily_atr14, atr20_1m * 10.0) : ku_mult * pd_range
+zone_dist_d = zone_proxy_mode == "P1_ATR" ? kd_mult * nz(daily_atr14, atr20_1m * 10.0) : kd_mult * pd_range
+float daily_proxy_ref = zone_proxy_mode == "P1_ATR" ? nz(daily_atr14, atr20_1m * 10.0) : pd_range
+hw_raw      = hw_mode == "ATR_1M" ? hw_atr_mult * atr20_1m : hw_mode == "FIXED_PTS" ? (hw_fixed_pts * 0.5) : hw_daily_mult * daily_proxy_ref
+hw          = hw_raw * alpha_mul
+min_gap     = math.max(syminfo.mintick, hw * 0.25)
+
+R1_mid = O_anchor + math.max(zone_dist_u * 0.618, hw + min_gap)
+R2_mid = math.max(O_anchor + zone_dist_u, R1_mid + 2.0 * hw + min_gap)
+S1_mid = O_anchor - math.max(zone_dist_d * 0.618, hw + min_gap)
+S2_mid = math.min(O_anchor - zone_dist_d, S1_mid - 2.0 * hw - min_gap)
+
+U_mid = R1_mid
+L_mid = S1_mid
+Ub    = R1_mid - hw
+Ut    = R1_mid + hw
+R2b   = R2_mid - hw
+R2t   = R2_mid + hw
+Lb    = S1_mid - hw
+Lt    = S1_mid + hw
+S2b   = S2_mid - hw
+S2t   = S2_mid + hw
+
+strike_base = math.round(O_anchor / strike_step_in) * strike_step_in
+
+// ============================================================================
+// M3 — Blue Line Engine (5 Causal Variants A-E)
+// ============================================================================
+var float pv_sum = 0.0
+var float v_sum  = 0.0
+var array<float> sess_tps  = array.new_float()
+var array<float> sess_vols = array.new_float()
+
+if ist_day_change
+    pv_sum := 0.0
+    v_sum  := 0.0
+    array.clear(sess_tps)
+    array.clear(sess_vols)
+
+tp_cur  = hlc3
+pv_sum += tp_cur * volume
+v_sum  += volume
+array.push(sess_tps, tp_cur)
+array.push(sess_vols, volume)
+
+bl_A = v_sum > 0 ? pv_sum / v_sum : tp_cur
+bl_B = (U_mid + L_mid) / 2.0
+bl_C = (sess_high + sess_low) / 2.0
+bl_D = bl_d_weight * O_anchor + (1.0 - bl_d_weight) * bl_A
+
+// Variant E: volume-weighted session median approximation
+f_vw_median(tps, vols, tot_v) =>
+    float res = tp_cur
+    int n_el = array.size(tps)
+    if n_el > 0 and tot_v > 0
+        float target = tot_v * 0.5
+        int best_idx = 0
+        // Quantile proxy across ordered samples
+        array<int> ord = array.sort_indices(tps, order.ascending)
+        float cum = 0.0
+        for idx = 0 to n_el - 1
+            int k = array.get(ord, idx)
+            cum += array.get(vols, k)
+            if cum >= target
+                best_idx := k
+                break
+        res := array.get(tps, best_idx)
+    res
+
+bl_E = f_vw_median(sess_tps, sess_vols, v_sum)
+
+BL = bl_variant == "A" ? bl_A : bl_variant == "B" ? bl_B : bl_variant == "C" ? bl_C : bl_variant == "D" ? bl_D : bl_E
+dist_BL_atr = (close - BL) / atr20_1m
+above_BL    = close > BL
+BL_slope    = nz(BL - BL[5], 0.0)
+
+// ============================================================================
+// M4 — Validation Engine
+// ============================================================================
+f_validate(dir_long) =>
+    float rng = high - low
+    float body = math.abs(close - open)
+    float prev_body = math.abs(nz(close[1] - open[1], 0.0))
+    float lwick = math.min(open, close) - low
+    float uwick = high - math.max(open, close)
+    bool doji_bar = rng > 0 and (body <= 0.25 * rng) and (dir_long ? lwick >= uwick : uwick >= lwick)
+    bool engulf = rng > 0 and body > prev_body and (dir_long ? (close > open and close > high[1]) : (close < open and close < low[1]))
+    float wick = dir_long ? lwick : uwick
+    float close_pos = dir_long ? (close - low) : (high - close)
+    bool pinbar = rng > 0 and (wick / rng >= 0.5) and (close_pos >= 0.6 * rng)
+    bool sash = rng > 0 and (body / rng >= 0.6) and (dir_long ? close > open : close < open)
+    bool v_candle = val_mode == "doji" ? doji_bar : val_mode == "pinbar" ? pinbar : val_mode == "engulfing" ? engulf : val_mode == "bull_sash" ? sash : (doji_bar or pinbar or engulf or sash)
+    bool v_vol    = volume > vol_mult * sma_vol20
+    bool v_mom    = dir_long ? close > close[1] : close < close[1]
+    v_candle and v_vol and v_mom
+
+val_long  = f_validate(true)
+val_short = f_validate(false)
+
+// ============================================================================
+// M5 — Bias Dashboard
+// ============================================================================
+int b_score = 0
+b_score += close > BL ? 2 : -2
+b_score += BL_slope > 0 ? 1 : -1
+b_score += close > O_anchor ? 1 : -1
+b_score += (close > pdh or close < pdl) ? 1 : 0
+b_score += (m_bar < 180 and nz(adx14_1m, 0.0) > 20.0) ? 1 : 0
+
+bias_str = b_score >= 3 ? "BULL" : (b_score <= -3 ? "BEAR" : "NEUT")
+conf_val = math.min(100, math.abs(b_score) * 12)
+
+// ============================================================================
+// M6 & M7 — Signal Engine & Lifecycle State Machine
+// ============================================================================
+var string pos_state      = "FLAT"
+var string active_setup   = ""
+var float  pos_stop       = na
+var float  pos_t1         = na
+var float  pos_t2         = na
+var float  pos_t3         = na
+var int    bars_open      = 0
+var float  pos_one_r      = na
+var bool   consumed_s1_lo = false
+var bool   consumed_s1_hi = false
+var string last_sig       = "NONE"
+var string last_exit_txt  = ""
+var string webhook_json   = ""
+
+if ist_day_change
+    consumed_s1_lo := false
+    consumed_s1_hi := false
+    pos_state      := strategy.position_size == 0 ? "FLAT" : pos_state
+
+if low > Lt
+    consumed_s1_lo := false
+if high < Ub
+    consumed_s1_hi := false
+
+// Track closed trades for losses_today
+if ta.change(strategy.closedtrades) > 0
+    int last_idx = strategy.closedtrades - 1
+    if strategy.closedtrades.profit(last_idx) < 0
+        losses_today += 1
+    if strategy.position_size == 0
+        pos_state    := "FLAT"
+        active_setup := ""
+
+daily_pnl_pct = day_start_eq > 0 ? ((strategy.equity - day_start_eq) / day_start_eq) * 100.0 : 0.0
+is_halt       = (daily_pnl_pct <= -1.5) or (losses_today >= 2) or (skip_expiry and is_expiry_day)
+
+var float anchor_hi = high
+var float anchor_lo = low
+if ist_day_change
+    anchor_hi := high
+    anchor_lo := low
+
+fc_in_lower = anchor_lo <= Lt and anchor_hi >= Lb
+fc_in_upper = anchor_hi >= Ub and anchor_lo <= Ut
+fc_bias     = (fc_in_lower and not fc_in_upper) ? "LONG_ONLY" : (fc_in_upper and not fc_in_lower) ? "SHORT_ONLY" : "NONE"
+
+bool emit_buy  = false
+bool emit_sell = false
+bool emit_exit = false
+string setup_lbl = ""
+
+if barstate.isconfirmed
+    last_sig      := "NONE"
+    last_exit_txt := ""
+    bool in_pos = strategy.position_size != 0
+
+    // Exit & Management
+    if in_pos
+        bars_open += 1
+        bool is_long = strategy.position_size > 0
+        float entry_px = strategy.position_avg_price
+        float unrl_r = nz(pos_one_r, atr20_1m) > 0 ? (is_long ? (close - entry_px) : (entry_px - close)) / nz(pos_one_r, atr20_1m) : 0.0
+        if square_off
+            strategy.close_all(comment="SESSION_CLOSE")
+            last_sig := is_long ? "BUY_EXIT" : "SELL_EXIT"
+            last_exit_txt := "SESSION_CLOSE"
+            emit_exit := true
+            pos_state := "FLAT"
+        else if bars_open >= max_stagnant_bars and unrl_r < 0.3
+            strategy.close_all(comment="TIME")
+            last_sig := is_long ? "BUY_EXIT" : "SELL_EXIT"
+            last_exit_txt := "TIME"
+            emit_exit := true
+            pos_state := "FLAT"
+        else if pos_state == "OPEN_TRAIL"
+            float cand = is_long ? math.max(pos_stop, math.max(BL, close - atr20_1m)) : math.min(pos_stop, math.min(BL, close + atr20_1m))
+            pos_stop := is_long ? (cand < close ? cand : pos_stop) : (cand > close ? cand : pos_stop)
+            strategy.exit("TRAIL", from_entry=active_setup, stop=pos_stop, limit=pos_t3)
+            last_sig := "TRAIL_UPDATE"
+
+    // Flat Entry Detection
+    if not in_pos and not is_halt and in_session
+        float sl_buf = zone_sl_mode == "ZONE_ATR_BUF" ? 0.15 * atr20_1m : 0.0
+        bool in_s2 = low <= S2t and close > S2b
+        // Structural Long Setup
+        bool s1_l = enable_s1 and not consumed_s1_lo and ((low <= Lt and close > Lb) or in_s2) and bias_str != "BEAR"
+        bool s2_l = enable_s2 and bias_str == "BULL" and low <= BL + 0.15 * atr20_1m and high >= BL - 0.15 * atr20_1m and close > BL
+        bool s3_l = enable_s3 and not s1_l and not s2_l and close[1] > Ut and close > Ut and regime != "LOW"
+        bool s4_l = enable_s4 and close[1] < BL[1] and close > BL and dist_BL_atr > 0.2
+        bool s5_l = enable_s5 and math.abs(close - strike_base) <= strike_base * 0.001 and val_long
+
+        bool in_r2 = high >= R2b and close < R2t
+        // Structural Short Setup
+        bool s1_s = enable_s1 and not consumed_s1_hi and ((high >= Ub and close < Ut) or in_r2) and bias_str != "BULL"
+        bool s2_s = enable_s2 and bias_str == "BEAR" and low <= BL + 0.15 * atr20_1m and high >= BL - 0.15 * atr20_1m and close < BL
+        bool s3_s = enable_s3 and not s1_s and not s2_s and close[1] < Lb and close < Lb and regime != "LOW"
+        bool s4_s = enable_s4 and close[1] > BL[1] and close < BL and dist_BL_atr < -0.2
+        bool s5_s = enable_s5 and math.abs(close - strike_base) <= strike_base * 0.001 and val_short
+
+        string l_code = s1_l ? "S1" : s2_l ? "S2" : s3_l ? "S3" : s4_l ? "S4" : s5_l ? "S5" : ""
+        string s_code = s1_s ? "S1" : s2_s ? "S2" : s3_s ? "S3" : s4_s ? "S4" : s5_s ? "S5" : ""
+
+        if l_code != "" and s_code != ""
+            last_sig := "NO_TRADE:CONFLICT"
+        else if l_code != ""
+            bool f10_ok = not first_candle_bias or fc_bias == "LONG_ONLY"
+            bool gate_ok = (m_bar > 5) and not late_block and (trades_today < 3) and (daily_pnl_pct > -1.5) and (losses_today < 2) and val_long and (math.abs(close - open) <= 3.0 * atr20_1m) and f10_ok
+            if gate_ok
+                float base_sl_l = in_s2 ? S2b : Lb
+                float stop_px = l_code == "S1" ? base_sl_l - sl_buf : l_code == "S2" ? BL - 0.5 * atr20_1m : l_code == "S3" ? Ub : l_code == "S4" ? BL - 0.75 * atr20_1m : low - syminfo.mintick
+                float dist = math.max(math.abs(close - stop_px) * (regime == "HIGH" ? 1.25 : 1.0), syminfo.mintick)
+                stop_px := close - dist
+                float eff_risk = (strategy.equity * (risk_pct / 100.0)) * (regime == "HIGH" ? 0.5 : 1.0)
+                int qty_sh = math.max(1, int(math.floor(eff_risk / dist)))
+                pos_one_r := dist
+                pos_stop  := stop_px
+                pos_t1    := l_code == "S1" ? (BL > close ? BL : close + dist) : l_code == "S2" ? Ub : l_code == "S3" ? close + dist : l_code == "S4" ? close + 1.5 * dist : BL
+                pos_t2    := l_code == "S1" ? Ub : l_code == "S2" ? Ut : l_code == "S3" ? close + 2.0 * dist : l_code == "S4" ? Ub : Ut
+                pos_t3    := l_code == "S1" ? Ut : l_code == "S2" ? strike_base + strike_step_in : l_code == "S3" ? strike_base + strike_step_in : Ut
+                strategy.entry(l_code, strategy.long, qty=qty_sh)
+                strategy.exit(l_code + "_T1", from_entry=l_code, qty_percent=50, limit=pos_t1, stop=pos_stop)
+                strategy.exit(l_code + "_T2", from_entry=l_code, qty_percent=25, limit=pos_t2, stop=pos_stop)
+                strategy.exit(l_code + "_T3", from_entry=l_code, limit=pos_t3, stop=pos_stop)
+                trades_today += 1
+                bars_open    := 0
+                pos_state    := "OPEN"
+                active_setup := l_code
+                if l_code == "S1"
+                    consumed_s1_lo := true
+                emit_buy  := true
+                setup_lbl := l_code
+                last_sig  := "BUY_ENTRY"
+                webhook_json := '{"strategy":"EE-Club-v2.0","signal":"BUY_ENTRY","setup":"' + l_code + '","symbol":"' + syminfo.ticker + '","side":"LONG","entry":' + str.tostring(close) + ',"stop":' + str.tostring(pos_stop) + ',"t1":' + str.tostring(pos_t1) + ',"t2":' + str.tostring(pos_t2) + ',"t3":' + str.tostring(pos_t3) + ',"confidence":' + str.tostring(conf_val) + ',"bias":"' + bias_str + '","blue_line":' + str.tostring(BL) + '}'
+                alert(webhook_json, alert.freq_once_per_bar_close)
+            else
+                last_sig := "NO_TRADE"
+        else if s_code != ""
+            bool f10_ok = not first_candle_bias or fc_bias == "SHORT_ONLY"
+            bool gate_ok = (m_bar > 5) and not late_block and (trades_today < 3) and (daily_pnl_pct > -1.5) and (losses_today < 2) and val_short and (math.abs(close - open) <= 3.0 * atr20_1m) and f10_ok
+            if gate_ok
+                float base_sl_s = in_r2 ? R2t : Ut
+                float stop_px = s_code == "S1" ? base_sl_s + sl_buf : s_code == "S2" ? BL + 0.5 * atr20_1m : s_code == "S3" ? Lt : s_code == "S4" ? BL + 0.75 * atr20_1m : high + syminfo.mintick
+                float dist = math.max(math.abs(stop_px - close) * (regime == "HIGH" ? 1.25 : 1.0), syminfo.mintick)
+                stop_px := close + dist
+                float eff_risk = (strategy.equity * (risk_pct / 100.0)) * (regime == "HIGH" ? 0.5 : 1.0)
+                int qty_sh = math.max(1, int(math.floor(eff_risk / dist)))
+                pos_one_r := dist
+                pos_stop  := stop_px
+                pos_t1    := s_code == "S1" ? (BL < close ? BL : close - dist) : s_code == "S2" ? Lb : s_code == "S3" ? close - dist : s_code == "S4" ? close - 1.5 * dist : BL
+                pos_t2    := s_code == "S1" ? Lt : s_code == "S2" ? Lt : s_code == "S3" ? close - 2.0 * dist : s_code == "S4" ? Lb : Lb
+                pos_t3    := s_code == "S1" ? Lb : s_code == "S2" ? strike_base - strike_step_in : s_code == "S3" ? strike_base - strike_step_in : Lb
+                strategy.entry(s_code, strategy.short, qty=qty_sh)
+                strategy.exit(s_code + "_T1", from_entry=s_code, qty_percent=50, limit=pos_t1, stop=pos_stop)
+                strategy.exit(s_code + "_T2", from_entry=s_code, qty_percent=25, limit=pos_t2, stop=pos_stop)
+                strategy.exit(s_code + "_T3", from_entry=s_code, limit=pos_t3, stop=pos_stop)
+                trades_today += 1
+                bars_open    := 0
+                pos_state    := "OPEN"
+                active_setup := s_code
+                if s_code == "S1"
+                    consumed_s1_hi := true
+                emit_sell := true
+                setup_lbl := s_code
+                last_sig  := "SELL_ENTRY"
+                webhook_json := '{"strategy":"EE-Club-v2.0","signal":"SELL_ENTRY","setup":"' + s_code + '","symbol":"' + syminfo.ticker + '","side":"SHORT","entry":' + str.tostring(close) + ',"stop":' + str.tostring(pos_stop) + ',"t1":' + str.tostring(pos_t1) + ',"t2":' + str.tostring(pos_t2) + ',"t3":' + str.tostring(pos_t3) + ',"confidence":' + str.tostring(conf_val) + ',"bias":"' + bias_str + '","blue_line":' + str.tostring(BL) + '}'
+                alert(webhook_json, alert.freq_once_per_bar_close)
+            else
+                last_sig := "NO_TRADE"
+    else if is_halt
+        last_sig := "HALT"
+
+// ============================================================================
+// M8 — Output Layer Plots & Dashboard
+// ============================================================================
+p_ub = plot(Ub, "R1 Bottom", color=color.new(color.orange, 60), style=plot.style_linebr)
+p_ut = plot(Ut, "R1 Top",    color=color.new(color.orange, 60), style=plot.style_linebr)
+fill(p_ub, p_ut, color=color.new(color.orange, 80), title="R1 Orange Zone")
+p_r2b = plot(R2b, "R2 Bottom", color=color.new(color.orange, 60), style=plot.style_linebr)
+p_r2t = plot(R2t, "R2 Top",    color=color.new(color.orange, 60), style=plot.style_linebr)
+fill(p_r2b, p_r2t, color=color.new(color.orange, 80), title="R2 Orange Zone")
+
+p_lb = plot(Lb, "S1 Bottom (SL)", color=color.new(color.green, 60), style=plot.style_linebr)
+p_lt = plot(Lt, "S1 Top",         color=color.new(color.green, 60), style=plot.style_linebr)
+fill(p_lb, p_lt, color=color.new(color.green, 80), title="S1 Green Zone")
+p_s2b = plot(S2b, "S2 Bottom (SL)", color=color.new(color.green, 60), style=plot.style_linebr)
+p_s2t = plot(S2t, "S2 Top",         color=color.new(color.green, 60), style=plot.style_linebr)
+fill(p_s2b, p_s2t, color=color.new(color.green, 80), title="S2 Green Zone")
+
+plot(U_mid, "Upper Mid", color=color.new(color.orange, 35), style=plot.style_linebr)
+plot(L_mid, "Lower Mid", color=color.new(color.green, 35),  style=plot.style_linebr)
+
+plot(bl_A, "BL A (VWAP)",       color=color.new(color.blue, bl_variant == "A" ? 0 : 70), linewidth=bl_variant == "A" ? 2 : 1)
+plot(bl_B, "BL B (ZoneMid)",    color=color.new(color.blue, bl_variant == "B" ? 0 : 70), linewidth=bl_variant == "B" ? 2 : 1)
+plot(bl_C, "BL C (RangeMid)",   color=color.new(color.blue, bl_variant == "C" ? 0 : 70), linewidth=bl_variant == "C" ? 2 : 1)
+plot(bl_D, "BL D (Blend)",      color=color.new(color.blue, bl_variant == "D" ? 0 : 70), linewidth=bl_variant == "D" ? 2 : 1)
+plot(bl_E, "BL E (VW Median)",  color=color.new(color.blue, bl_variant == "E" ? 0 : 70), linewidth=bl_variant == "E" ? 2 : 1)
+
+plot(strike_base, "Strike Base", color=color.new(color.gray, 60), style=plot.style_circles)
+plot(pdh, "PDH", color=color.new(color.silver, 75), style=plot.style_linebr)
+plot(pdl, "PDL", color=color.new(color.silver, 75), style=plot.style_linebr)
+
+plotshape(emit_buy,  "BUY",  shape.triangleup,   location.belowbar, color.green, size=size.small, text=setup_lbl)
+plotshape(emit_sell, "SELL", shape.triangledown, location.abovebar, color.red,   size=size.small, text=setup_lbl)
+plotshape(emit_exit, "EXIT", shape.xcross,       location.abovebar, color.gray,  size=size.tiny,  text=last_exit_txt)
+
+alertcondition(emit_buy,  "EE-Club-v2.0 BUY_ENTRY",  "EE-Club-v2.0 Long Signal")
+alertcondition(emit_sell, "EE-Club-v2.0 SELL_ENTRY", "EE-Club-v2.0 Short Signal")
+alertcondition(emit_exit, "EE-Club-v2.0 EXIT",       "EE-Club-v2.0 Exit Signal")
+
+var table dash = table.new(position.top_right, 2, 13, border_width=1)
+if barstate.islast
+    string z_touch = low <= Lt and high >= Lb ? "LOWER" : high >= Ub and low <= Ut ? "UPPER" : "NONE"
+    table.cell(dash, 0,  0, "Bias",        text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1,  0, bias_str,      text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0,  1, "Confidence",  text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1,  1, str.tostring(conf_val) + "%", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0,  2, "BlueLine",    text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1,  2, str.tostring(BL, "#.##"), text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0,  3, "Dist(BL,ATR)",text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1,  3, str.tostring(dist_BL_atr, "#.##"), text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0,  4, "UpperZone",   text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1,  4, str.tostring(Ub, "#.#") + "-" + str.tostring(Ut, "#.#"), text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0,  5, "LowerZone",   text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1,  5, str.tostring(Lb, "#.#") + "-" + str.tostring(Lt, "#.#"), text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0,  6, "ZoneTouched", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1,  6, z_touch,       text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0,  7, "Validation",  text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1,  7, str.tostring(val_long or val_short), text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0,  8, "ActiveSetup", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1,  8, active_setup,  text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0,  9, "Signal",      text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1,  9, last_sig,      text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0, 10, "TradesToday", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1, 10, str.tostring(trades_today), text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0, 11, "PnL%Today",   text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1, 11, str.tostring(daily_pnl_pct, "#.##") + "%", text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 0, 12, "NextAction",  text_color=color.white, bgcolor=color.new(color.black, 20))
+    table.cell(dash, 1, 12, pos_state,     text_color=color.white, bgcolor=color.new(color.black, 20))
