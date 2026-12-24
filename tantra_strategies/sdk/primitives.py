@@ -201,9 +201,19 @@ class ElephantZonesExtractor:
         resistance_percentiles: Sequence[int] = (63, 74),
         round_step: Decimal | int | str = Decimal("50"),
         use_pdh_pdl: bool = True,
+        rolling_sessions: int = 20,
+        symmetric_percentiles: bool = False,
     ) -> None:
-        self.support_percentiles = support_percentiles
-        self.resistance_percentiles = resistance_percentiles
+        self.rolling_sessions = max(2, int(rolling_sessions))
+        self.symmetric_percentiles = symmetric_percentiles
+        if symmetric_percentiles and tuple(support_percentiles) == (25, 35):
+            self.support_percentiles: Sequence[int] = (60, 75)
+        else:
+            self.support_percentiles = support_percentiles
+        if symmetric_percentiles and tuple(resistance_percentiles) == (63, 74):
+            self.resistance_percentiles: Sequence[int] = (60, 75)
+        else:
+            self.resistance_percentiles = resistance_percentiles
         self.round_step = _dec(round_step)
         self.use_pdh_pdl = use_pdh_pdl
 
@@ -211,14 +221,15 @@ class ElephantZonesExtractor:
         first = ctx.session_bars[0] if ctx.session_bars else ctx.bar
         first_range = max(first.high - first.low, Decimal("0.01"))
         anchor = first.close
-        if len(ctx.completed_sessions) >= 2:
+        prior = ctx.completed_sessions[-self.rolling_sessions :]
+        if len(prior) >= 2:
             downs: list[Decimal] = []
             ups: list[Decimal] = []
-            for _key, bars in ctx.completed_sessions:
+            for _key, bars in prior:
                 if not bars:
                     continue
-                downs.append(bars[0].open - min(b.low for b in bars))
-                ups.append(max(b.high for b in bars) - bars[0].open)
+                downs.append(max(Decimal(0), bars[0].open - min(b.low for b in bars)))
+                ups.append(max(Decimal(0), max(b.high for b in bars) - bars[0].open))
             p_s1 = nearest_rank_percentile(downs, int(self.support_percentiles[0]))
             p_s2 = nearest_rank_percentile(downs, int(self.support_percentiles[1]))
             p_r1 = nearest_rank_percentile(ups, int(self.resistance_percentiles[0]))
@@ -322,6 +333,131 @@ class ElephantZonesExtractor:
                 label="Eq",
                 style=LevelLineStyleSpec(dashed=True, color_index=0, line_width=1),
             )
+
+
+class ElephantFootprintExtractor:
+    """Base + Explosive Displacement + FVG Footprint zone extractor (zero look-ahead)."""
+
+    def __init__(
+        self,
+        *,
+        displacement_atr_mult: Decimal | int | str = Decimal("1.35"),
+        min_body_ratio: Decimal | int | str = Decimal("0.55"),
+        max_base_bars: int = 3,
+        max_active_zones: int = 6,
+    ) -> None:
+        self.displacement_atr_mult = _dec(displacement_atr_mult)
+        self.min_body_ratio = _dec(min_body_ratio)
+        self.max_base_bars = max(1, int(max_base_bars))
+        self.max_active_zones = max(2, int(max_active_zones))
+
+    def extract(self, ctx: ZoneExtractionContext) -> LevelMap:
+        all_bars: list[Bar] = []
+        for _key, s_bars in ctx.completed_sessions[-5:]:
+            all_bars.extend(s_bars)
+        all_bars.extend(ctx.session_bars)
+        if len(all_bars) < 3:
+            return LevelMap(instrument=ctx.instrument, levels=(), as_of=ctx.bar.ts)
+
+        atr = (
+            ctx.atr
+            if ctx.atr is not None and ctx.atr > 0
+            else max(ctx.bar.high - ctx.bar.low, ctx.bar.close * Decimal("0.002"), Decimal("0.1"))
+        )
+        min_band = Decimal("0.25") * atr
+        max_band = Decimal("1.80") * atr
+        base_max_rng = Decimal("1.15") * atr
+        base_max_body = Decimal("0.75") * atr
+        two = Decimal(2)
+
+        zones: list[Level] = []
+        for i in range(1, len(all_bars) - 1):
+            b = all_bars[i]
+            rng = b.high - b.low
+            if rng <= 0:
+                continue
+            body = abs(b.close - b.open)
+            if rng < self.displacement_atr_mult * atr or body < self.min_body_ratio * rng:
+                continue
+
+            is_bull = b.close > b.open
+            look_start = max(0, i - self.max_base_bars)
+            base_start = i
+            k = i
+            while k > look_start:
+                k -= 1
+                prev = all_bars[k]
+                if (prev.high - prev.low) <= base_max_rng and abs(
+                    prev.close - prev.open
+                ) <= base_max_body:
+                    base_start = k
+                else:
+                    break
+            if base_start == i:
+                base_start = i - 1
+
+            base_slice = all_bars[base_start:i]
+            if is_bull:
+                lo = max(_TWO_DP, min(min(x.low for x in base_slice), b.low))
+                hi = max(max(max(x.open, x.close) for x in base_slice), lo + min_band)
+                side = LevelSide.SUPPORT
+                kind = LevelKind.ORDER_BLOCK
+            else:
+                hi = max(max(x.high for x in base_slice), b.high)
+                lo = max(_TWO_DP, min(min(min(x.open, x.close) for x in base_slice), hi - min_band))
+                side = LevelSide.RESISTANCE
+                kind = LevelKind.ORDER_BLOCK
+
+            if hi - lo > max_band:
+                if is_bull:
+                    hi = lo + max_band
+                else:
+                    lo = max(_TWO_DP, hi - max_band)
+            if hi <= lo:
+                continue
+
+            # Retire zone if any subsequent closed bar broke beyond distal edge
+            broken = any(
+                (fut.close < lo if is_bull else fut.close > hi) for fut in all_bars[i + 1 :]
+            )
+            if broken:
+                continue
+
+            has_fvg = i >= 2 and (
+                (b.low > all_bars[i - 2].high or b.close > all_bars[i - 1].high)
+                if is_bull
+                else (b.high < all_bars[i - 2].low or b.close < all_bars[i - 1].low)
+            )
+            center = _q2((lo + hi) / two)
+            half = max(_TWO_DP, _q2((hi - lo) / two))
+            tag = "fvg" if has_fvg else "base"
+            zones.append(
+                Level(
+                    f"fp:{tag}:{i}",
+                    kind,
+                    side,
+                    center,
+                    half,
+                    3 if has_fvg else 2,
+                    f"footprint:{tag}",
+                )
+            )
+
+        return LevelMap(
+            instrument=ctx.instrument,
+            levels=tuple(zones[-self.max_active_zones :]),
+            as_of=ctx.bar.ts,
+        )
+
+    def populate_scene(
+        self,
+        emitter: OverlaySceneEmitter,
+        level_map: LevelMap,
+        x0: int,
+        x1: int,
+        equilibrium: Decimal | None = None,
+    ) -> None:
+        ElephantZonesExtractor().populate_scene(emitter, level_map, x0, x1, equilibrium=equilibrium)
 
 
 class Orb15ZoneExtractor:

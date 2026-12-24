@@ -252,3 +252,27 @@ def test_snap_elephant_zones_to_oi_strikes() -> None:
     assert snapped["ee:s1"].price == Decimal("100")  # put wall 100
     assert snapped["ee:r1"].price == Decimal("106")  # call wall 106
     assert snapped["ee:r2"].price == Decimal("108")  # call wall 108 (nearest within 1 strike)
+
+
+def test_footprint_zones_extracted_from_base_and_displacement() -> None:
+    """ElephantFootprintExtractor emits unmitigated Demand zones after displacement."""
+    from tantra_strategies.sdk import ElephantFootprintExtractor, ZoneExtractionContext
+
+    extractor = ElephantFootprintExtractor()
+    base1 = bar(9, 20, "100", "101", "99.5", "100.5")
+    base2 = bar(9, 21, "100.5", "101.2", "99.8", "100.8")
+    elephant = bar(9, 22, "100.8", "106.5", "100.6", "106.0")  # large displacement
+    pullback = bar(9, 23, "106.0", "106.2", "103.5", "104.0")
+    ctx = ZoneExtractionContext(
+        instrument=NIFTY,
+        bar=pullback,
+        bar_index=3,
+        session_open=Decimal("100"),
+        session_bars=(base1, base2, elephant, pullback),
+        completed_sessions=(),
+        atr=Decimal("2.0"),
+    )
+    lmap = extractor.extract(ctx)
+    assert any(
+        lvl.side is LevelSide.SUPPORT and lvl.kind is LevelKind.ORDER_BLOCK for lvl in lmap.levels
+    )

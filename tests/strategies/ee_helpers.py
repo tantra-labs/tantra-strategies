@@ -128,7 +128,7 @@ def resistance_map(
 
 
 def support_snapshot(instrument: str = NIFTY) -> OptionsSnapshot:
-    """Long-gamma chain: building put wall at 100, PCR>1 -> support reversals score 4."""
+    """Long-gamma chain (CE OI*gamma > PE OI*gamma): building put wall at 100, PCR>1."""
     return OptionsSnapshot(
         instrument=instrument,
         legs=(
@@ -151,14 +151,14 @@ def support_snapshot(instrument: str = NIFTY) -> OptionsSnapshot:
                 "CE",
                 Decimal("1500"),
                 open_interest_change=Decimal("-100"),
-                gamma=Decimal("0.02"),
+                gamma=Decimal("0.05"),
             ),
             OptionLeg(
                 Decimal("102"),
                 "CE",
                 Decimal("1000"),
                 open_interest_change=Decimal("50"),
-                gamma=Decimal("0.01"),
+                gamma=Decimal("0.03"),
             ),
         ),
     )
@@ -169,7 +169,7 @@ def resistance_snapshot(
     wall: str | Decimal = "105",
     delta: str | Decimal = "-300",
 ) -> OptionsSnapshot:
-    """Short-gamma chain: call wall (short-covering ``delta``), PCR<0.75."""
+    """Short-gamma chain (PE OI*gamma > CE OI*gamma): call wall, PCR<0.75."""
     wall_d = Decimal(str(wall))
     return OptionsSnapshot(
         instrument=instrument,
@@ -193,14 +193,14 @@ def resistance_snapshot(
                 "PE",
                 Decimal("1500"),
                 open_interest_change=Decimal("100"),
-                gamma=Decimal("0.02"),
+                gamma=Decimal("0.06"),
             ),
             OptionLeg(
                 wall_d + Decimal("2"),
                 "PE",
                 Decimal("1000"),
                 open_interest_change=Decimal("20"),
-                gamma=Decimal("0.01"),
+                gamma=Decimal("0.03"),
             ),
         ),
     )

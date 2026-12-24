@@ -38,6 +38,7 @@ from typing import Any
 from tantra_strategies.sdk import (
     AssetClass,
     Bar,
+    ElephantFootprintExtractor,
     ElephantZonesExtractor,
     EntryTriggerMode,
     HedgeMode,
@@ -230,7 +231,7 @@ class ElephantEdgeStrategy(Strategy):
     account_equity = Parameter(default="1000000", min="1000", max="10000000000", step="1")
     lot_size = Parameter(default="1", min="1", max="100000", step="1")
 
-    # -- Phase 2 (Track T21.2) generalized multi-horizon & primitive knobs ---
+    # -- Phase 2 (Track T21.2) & v4 footprint/regime knobs -------------------
     horizon_mode = Parameter(default="intraday")
     entry_trigger_mode = Parameter(default="all")
     sl_mode = Parameter(default="outer_atr_buffer")
@@ -239,10 +240,17 @@ class ElephantEdgeStrategy(Strategy):
     timeframe = Parameter(default="1m")
     percentile_shield_atr = Parameter(default="0.50", min="0.10", max="1.50", step="0.05")
     zone_round_step = Parameter(default="50", min="1", max="5000", step="1")
+    use_footprint_zones = Parameter(default=True)
+    use_trend_filter = Parameter(default=True)
+    rolling_sessions = Parameter(default=20, min=2, max=252, step=1)
+    symmetric_percentiles = Parameter(default=False)
+    min_opposing_rr = Parameter(default="1.5", min="0.0", max="5.0", step="0.5")
+    stagnation_min_r = Parameter(default="0.35", min="0.1", max="1.0", step="0.05")
 
     def __init__(self, **overrides: object) -> None:
         self._explicit_entry_window = "entry_window" in overrides
         self._explicit_square_off = "square_off_time" in overrides
+        self._explicit_support_pct = "elephant_support_percentiles" in overrides
         custom_zone_extractor = overrides.pop("zone_extractor", None)
         custom_stop_policy = overrides.pop("stop_policy", None)
         custom_hedge_policy = overrides.pop("hedge_policy", None)
@@ -262,6 +270,8 @@ class ElephantEdgeStrategy(Strategy):
         self._session_bars: list[Bar] = []
         self._session_bar_count = 0
         self._session_open = Decimal(0)
+        self._month_key: tuple[int, int] | None = None
+        self._month_open = Decimal(0)
         self._low_min = Decimal(0)
         self._high_max = Decimal(0)
         self._first_bar: Bar | None = None
@@ -290,8 +300,11 @@ class ElephantEdgeStrategy(Strategy):
                 resistance_percentiles=tuple(self.elephant_resistance_percentiles),
                 round_step=str(self.zone_round_step),
                 use_pdh_pdl=bool(self.use_pdh_pdl),
+                rolling_sessions=int(self.rolling_sessions),
+                symmetric_percentiles=bool(self.symmetric_percentiles),
             )
         )
+        self.footprint_extractor = ElephantFootprintExtractor()
         self.stop_policy: OuterBufferStopPolicy = (
             custom_stop_policy
             if isinstance(custom_stop_policy, OuterBufferStopPolicy)
@@ -328,6 +341,9 @@ class ElephantEdgeStrategy(Strategy):
         self._asset_enum = AssetClass(str(self.asset_class))
         self.scene_emitter.reset(symbol=self._instrument, timeframe=str(self.timeframe))
         self.indicators.atr(self._instrument, 14)
+        self.indicators.ema(self._instrument, 20)
+        self.indicators.ema(self._instrument, 50)
+        self.indicators.rsi(self._instrument, 14)
 
     def on_bar(self, bar: Bar) -> None:
         if bar.instrument != self._instrument:
@@ -379,10 +395,25 @@ class ElephantEdgeStrategy(Strategy):
         self._bars.append(bar)
         bar_idx = self._current_bar_index()
         self._volume_series.append(Decimal(bar.volume))
+        ist_date = to_ist(bar.ts).date()
+        month_key = (ist_date.year, ist_date.month)
+        if self._month_key != month_key:
+            self._month_key = month_key
+            self._month_open = bar.open
         atr_ind = self.indicators.atr(self._instrument, 14)
         atr_ind.update(bar)
+        ema20 = self.indicators.ema(self._instrument, 20)
+        ema20.update(bar.close)
+        ema50 = self.indicators.ema(self._instrument, 50)
+        ema50.update(bar.close)
+        rsi14 = self.indicators.rsi(self._instrument, 14)
+        rsi14.update(bar.close)
         if atr_ind.ready:
             self.scene_emitter.record_indicator_point("ATR(14)", bar_idx, atr_ind.value)
+        if ema20.ready:
+            self.scene_emitter.record_indicator_point("EMA(20)", bar_idx, ema20.value)
+        if rsi14.ready:
+            self.scene_emitter.record_indicator_point("RSI(14)", bar_idx, rsi14.value)
         self._update_session(bar)
 
     def _session_key_for(self, bar: Bar) -> Any:
@@ -548,17 +579,29 @@ class ElephantEdgeStrategy(Strategy):
             first = bar
         first_range = first.high - first.low
         anchor = first.close
-        prior = self._completed_sessions
+        prior = list(self._completed_sessions.values())[-int(self.rolling_sessions) :]
         if len(prior) >= 2:
             downs: list[Decimal] = []
             ups: list[Decimal] = []
-            for bars in prior.values():
-                downs.append(bars[0].open - min(b.low for b in bars))
-                ups.append(max(b.high for b in bars) - bars[0].open)
-            p25 = nearest_rank_percentile(sorted(downs), int(self.elephant_support_percentiles[0]))
-            p35 = nearest_rank_percentile(sorted(downs), int(self.elephant_support_percentiles[1]))
-            p63 = nearest_rank_percentile(sorted(ups), int(self.elephant_resistance_percentiles[0]))
-            p74 = nearest_rank_percentile(sorted(ups), int(self.elephant_resistance_percentiles[1]))
+            for bars in prior:
+                downs.append(max(Decimal(0), bars[0].open - min(b.low for b in bars)))
+                ups.append(max(Decimal(0), max(b.high for b in bars) - bars[0].open))
+            if bool(self.symmetric_percentiles) and not self._explicit_support_pct:
+                s_pcts: tuple[int, int] = (60, 75)
+                r_pcts: tuple[int, int] = (60, 75)
+            else:
+                s_pcts = (
+                    int(self.elephant_support_percentiles[0]),
+                    int(self.elephant_support_percentiles[1]),
+                )
+                r_pcts = (
+                    int(self.elephant_resistance_percentiles[0]),
+                    int(self.elephant_resistance_percentiles[1]),
+                )
+            p25 = nearest_rank_percentile(sorted(downs), s_pcts[0])
+            p35 = nearest_rank_percentile(sorted(downs), s_pcts[1])
+            p63 = nearest_rank_percentile(sorted(ups), r_pcts[0])
+            p74 = nearest_rank_percentile(sorted(ups), r_pcts[1])
             open_price = self._session_open
             s1, s2 = open_price - p25, open_price - p35
             r1, r2 = open_price + p63, open_price + p74
@@ -574,6 +617,23 @@ class ElephantEdgeStrategy(Strategy):
             Level("ee:r1", LevelKind.ELEPHANT_RESISTANCE_1, LevelSide.RESISTANCE, r1, half, 0),
             Level("ee:r2", LevelKind.ELEPHANT_RESISTANCE_2, LevelSide.RESISTANCE, r2, half, 0),
         ]
+        if self.use_footprint_zones and self.use_order_blocks:
+            fp_ctx = ZoneExtractionContext(
+                instrument=self._instrument,
+                bar=bar,
+                bar_index=self._current_bar_index(),
+                session_open=self._session_open,
+                session_bars=tuple(self._session_bars),
+                completed_sessions=tuple(
+                    (k, tuple(v))
+                    for k, v in list(self._completed_sessions.items())[
+                        -int(self.rolling_sessions) :
+                    ]
+                ),
+                atr=self._atr_value(),
+                snapshot=None,
+            )
+            levels.extend(self.footprint_extractor.extract(fp_ctx).levels)
         for round_level in self._round_levels(bar.close):
             levels.append(
                 Level(
@@ -675,19 +735,19 @@ class ElephantEdgeStrategy(Strategy):
 
     def _gamma_flip(self, snapshot: OptionsSnapshot) -> Decimal | None:
         pairs = [
-            (leg.strike, leg.gamma)
+            (leg.strike, leg.gamma * max(leg.open_interest, Decimal(1)))
             for leg in snapshot.legs
             if leg.gamma is not None and leg.gamma > 0
         ]
-        total = sum((gamma for _strike, gamma in pairs), Decimal(0))
+        total = sum((w for _strike, w in pairs), Decimal(0))
         if total <= 0:
             return None
-        weighted = sum((strike * gamma for strike, gamma in pairs), Decimal(0))
+        weighted = sum((strike * w for strike, w in pairs), Decimal(0))
         return weighted / total
 
     def _gamma_wall(self, snapshot: OptionsSnapshot, option_type: str) -> Decimal | None:
         walls = [
-            (leg.strike, leg.gamma)
+            (leg.strike, leg.gamma * max(leg.open_interest, Decimal(1)))
             for leg in snapshot.legs
             if leg.option_type == option_type and leg.gamma is not None
         ]
@@ -779,7 +839,7 @@ class ElephantEdgeStrategy(Strategy):
             return False
         if level.side in (LevelSide.SUPPORT, LevelSide.BOTH):
             return change > 0
-        return change < 0
+        return change != 0
 
     def _pcr_tilt_supports(self, level: Level, snapshot: OptionsSnapshot | None) -> bool:
         if snapshot is None:
@@ -798,7 +858,8 @@ class ElephantEdgeStrategy(Strategy):
         for leg in snapshot.legs:
             if leg.gamma is None:
                 continue
-            net = net + leg.gamma if leg.option_type == "CE" else net - leg.gamma
+            gex = leg.gamma * max(leg.open_interest, Decimal(1))
+            net = net + gex if leg.option_type == "CE" else net - gex
         if net > 0:
             return "long"
         if net < 0:
@@ -824,10 +885,15 @@ class ElephantEdgeStrategy(Strategy):
         atr = self._atr_value()
         if atr is None or atr <= 0:
             return 0
-        stretch = abs(bar.close - self._session_open)
+        anchor_open = (
+            self._month_open
+            if len(self._completed_sessions) >= 2 and self._month_open > 0
+            else self._session_open
+        )
+        stretch = abs(bar.close - anchor_open)
         if stretch < Decimal(str(self.mid_month_stretch_atr)) * atr:
             return 0
-        trend_up = bar.close >= self._session_open
+        trend_up = bar.close >= anchor_open
         if trend_up:
             if level.side in (LevelSide.RESISTANCE, LevelSide.BOTH):
                 return 1
@@ -865,7 +931,9 @@ class ElephantEdgeStrategy(Strategy):
                         "side": side,
                         "band": level.band(),
                         "level": level,
-                        "follow_through": 0,
+                        "trigger_high": bar.high,
+                        "trigger_low": bar.low,
+                        "bars_elapsed": 0,
                     }
                     self._broken_levels[level.level_id] = side
                 continue
@@ -875,14 +943,22 @@ class ElephantEdgeStrategy(Strategy):
         if not self._pending_breakouts:
             return
         pending: dict[str, dict[str, Any]] = {}
+        confirm_limit = int(self.confirm_bars_breakout)
         for level_id, entry in self._pending_breakouts.items():
             if not self._sustains_breakout(bar, entry["band"], entry["side"]):
                 continue
-            entry["follow_through"] = int(entry["follow_through"]) + 1
-            if entry["follow_through"] >= int(self.confirm_bars_breakout):
-                self._emit_signal(bar, entry["level"], SignalKind.BREAKOUT, entry["side"])
+            entry["bars_elapsed"] = int(entry["bars_elapsed"]) + 1
+            side = entry["side"]
+            broke_extreme = (
+                bar.high > entry["trigger_high"]
+                if side is OrderSide.BUY
+                else bar.low < entry["trigger_low"]
+            )
+            if broke_extreme:
+                self._emit_signal(bar, entry["level"], SignalKind.BREAKOUT, side)
                 continue
-            pending[level_id] = entry
+            if int(entry["bars_elapsed"]) < confirm_limit:
+                pending[level_id] = entry
         self._pending_breakouts = pending
 
     @staticmethod
@@ -917,12 +993,14 @@ class ElephantEdgeStrategy(Strategy):
             level.side in (LevelSide.SUPPORT, LevelSide.BOTH)
             and bar.low <= band_high
             and (_is_hammer(bar) or (prev is not None and _is_bullish_engulfing(bar, prev)))
+            and self._trend_allows(OrderSide.BUY, bar)
         ):
             return SignalKind.REVERSAL, OrderSide.BUY
         if (
             level.side in (LevelSide.RESISTANCE, LevelSide.BOTH)
             and bar.high >= band_low
             and (_is_shooting_star(bar) or (prev is not None and _is_bearish_engulfing(bar, prev)))
+            and self._trend_allows(OrderSide.SELL, bar)
         ):
             return SignalKind.REVERSAL, OrderSide.SELL
 
@@ -1063,6 +1141,8 @@ class ElephantEdgeStrategy(Strategy):
             return None
         if Decimal(2) * one_r > self._expected_move(atr):
             return None
+        if not self._has_opposing_room(entry, side, one_r):
+            return None
         quantity = self._position_size(entry, one_r)
         if quantity <= 0:
             return None
@@ -1161,8 +1241,47 @@ class ElephantEdgeStrategy(Strategy):
         return a[1] >= b[0] and a[0] <= b[1]
 
     def _expected_move(self, atr: Decimal) -> Decimal:
-        """Proxy for the IV-implied daily move: session range or 5x ATR (no IV in SDK)."""
-        return max(self._high_max - self._low_min, atr * Decimal(5))
+        """Proxy for the IV-implied daily move: session range or 12x ATR (no IV in SDK)."""
+        return max(self._high_max - self._low_min, atr * Decimal(12))
+
+    def _trend_allows(self, side: OrderSide, bar: Bar) -> bool:
+        """Gate counter-trend reversals in strong EMA(20)/EMA(50) trends unless RSI is extreme."""
+        if not self.use_trend_filter:
+            return True
+        ema20 = self.indicators.ema(self._instrument, 20)
+        ema50 = self.indicators.ema(self._instrument, 50)
+        rsi14 = self.indicators.rsi(self._instrument, 14)
+        if not (ema20.ready and ema50.ready):
+            return True
+        rsi_val = rsi14.value if rsi14.ready else Decimal(50)
+        if side is OrderSide.BUY and bar.close < ema20.value < ema50.value:
+            return rsi_val <= Decimal(35)
+        if side is OrderSide.SELL and bar.close > ema20.value > ema50.value:
+            return rsi_val >= Decimal(65)
+        return True
+
+    def _has_opposing_room(self, entry: Decimal, side: OrderSide, one_r: Decimal) -> bool:
+        """Skip entries when a high-confluence opposing wall sits closer than min_opposing_rr."""
+        min_rr = Decimal(str(self.min_opposing_rr))
+        if min_rr <= 0 or self._level_map is None or int(self.min_level_score) <= 0:
+            return True
+        for opp in self._level_map.levels:
+            if opp.score < int(self.min_level_score):
+                continue
+            lo, hi = opp.band()
+            if (
+                side is OrderSide.BUY
+                and opp.side is LevelSide.RESISTANCE
+                and lo > entry
+                and lo - entry < min_rr * one_r
+            ) or (
+                side is OrderSide.SELL
+                and opp.side is LevelSide.SUPPORT
+                and hi < entry
+                and entry - hi < min_rr * one_r
+            ):
+                return False
+        return True
 
     def _trigger_quality(self, bar: Bar, kind: SignalKind) -> Decimal:
         quality = Decimal("20")
@@ -1178,7 +1297,7 @@ class ElephantEdgeStrategy(Strategy):
     ) -> Decimal:
         if side is OrderSide.BUY:
             return entry + multiple * one_r
-        return entry - multiple * one_r
+        return max(Decimal("0.05"), entry - multiple * one_r)
 
     # -- positioning (plan §5) ------------------------------------------------
     def _risk_amount(self) -> Decimal:
@@ -1268,8 +1387,10 @@ class ElephantEdgeStrategy(Strategy):
             self._exit_position("ee.stop")
             return
         if state.bars_since_entry >= int(self.max_stagnant_bars):
-            excursion = abs(bar.close - state.entry)
-            if excursion < Decimal("0.5") * one_r:
+            signed_excursion = (
+                bar.close - state.entry if state.side is OrderSide.BUY else state.entry - bar.close
+            )
+            if signed_excursion < Decimal(str(self.stagnation_min_r)) * one_r:
                 self._record_exit_scene(bar, state, "ee.scratch", stopped_out=False)
                 self._exit_position("ee.scratch")
                 return
@@ -1340,8 +1461,10 @@ class ElephantEdgeStrategy(Strategy):
     def _trail(self, bar: Bar, state: _PositionState, one_r: Decimal, atr: Decimal) -> None:
         if state.stop.trail is TrailMode.OFF:
             return
-        excursion = abs(bar.close - state.entry)
-        if excursion < state.stop.activation_after_r * one_r:
+        signed_excursion = (
+            bar.close - state.entry if state.side is OrderSide.BUY else state.entry - bar.close
+        )
+        if signed_excursion < state.stop.activation_after_r * one_r:
             return
         if state.stop.trail is TrailMode.ATR:
             extreme = state.highest_close if state.side is OrderSide.BUY else state.lowest_close

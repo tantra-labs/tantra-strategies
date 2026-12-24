@@ -200,3 +200,36 @@ def test_activation_after_r() -> None:
     assert len(strategy.trail_log) == 1
     # highest_close 102.6 - 2.0 x 2.0 = 98.6 > 98.5 -> the stop trails one notch
     assert strategy.trail_log[0].new_stop == Decimal("98.6")
+
+
+def test_stagnation_time_stop_cuts_losing_trade_without_abs_bug() -> None:
+    """A losing trade at -0.6R after 6 bars must be scratched (signed excursion < +0.35R)."""
+    strategy = ElephantEdgeStrategy()
+    warm_atr(strategy)
+    context = SimulatedContext()
+    strategy._context = context
+    crafted_long(strategy)  # entry 100.2, sl 98.5, 1R = 1.7 -> -0.6R = 99.18
+
+    for i in range(5):
+        b = bar(9, 23 + i, "99.5", "99.8", "98.8", "99.18", 100_000)
+        context.feed(b)
+        strategy._manage_open_position(b)
+    assert strategy._position_state.get(NIFTY) is not None
+
+    sixth = bar(9, 28, "99.5", "99.8", "98.8", "99.18", 100_000)
+    context.feed(sixth)
+    strategy._manage_open_position(sixth)
+    assert strategy._position_state.get(NIFTY) is None
+    assert any(req.tag == "ee.scratch" for req in context.orders)
+
+
+def test_adverse_excursion_never_activates_trailing_stop() -> None:
+    """A -1.2R adverse close must never activate trailing stop logic."""
+    strategy = ElephantEdgeStrategy()
+    warm_atr(strategy)
+    state = crafted_long(strategy)
+    state.sl = Decimal("95.0")
+    state.initial_sl = Decimal("95.0")
+    adverse = bar(9, 23, "96.0", "97.0", "95.5", "95.8", 100_000)  # -4.4 < 0
+    strategy._manage_open_position(adverse)
+    assert not strategy.trail_log
