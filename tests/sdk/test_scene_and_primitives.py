@@ -11,6 +11,7 @@ import pytest
 from tantra_strategies.sdk import (
     AssetClass,
     Bar,
+    ElephantClub1mExtractor,
     ElephantZonesExtractor,
     EntryTriggerMode,
     HedgeMode,
@@ -268,3 +269,56 @@ def test_enums_cover_all_plan_0015_modes() -> None:
     }
     with pytest.raises(ValueError):
         SlMode("invalid")
+
+
+def test_elephant_club_1m_extractor_gating_and_targets() -> None:
+    b1 = Bar(
+        instrument="NSE:NIFTY50-INDEX",
+        ts=dt.datetime(2026, 5, 11, 9, 15, tzinfo=IST),
+        open=Decimal("24100"),
+        high=Decimal("24140"),
+        low=Decimal("24090"),
+        close=Decimal("24130"),
+        volume=100_000,
+        interval="1m",
+    )
+    b2 = Bar(
+        instrument="NSE:NIFTY50-INDEX",
+        ts=dt.datetime(2026, 5, 11, 9, 16, tzinfo=IST),
+        open=Decimal("24130"),
+        high=Decimal("24135"),
+        low=Decimal("24115"),
+        close=Decimal("24122"),
+        volume=90_000,
+        interval="1m",
+    )
+    prev_day = (_bar(9, 15, "24000", "24090", "23940", "24070", day=10),)
+
+    ext = ElephantClub1mExtractor(mode="pdhl_1m", require_first_1m_close=True)
+    ctx_forming = ZoneExtractionContext(
+        instrument="NSE:NIFTY50-INDEX",
+        bar=b1,
+        bar_index=0,
+        session_open=b1.open,
+        session_bars=(b1,),
+        completed_sessions=(("2026-05-10", prev_day),),
+        atr=Decimal("20"),
+    )
+    assert ext.extract(ctx_forming).levels == ()
+
+    ctx_ready = ZoneExtractionContext(
+        instrument="NSE:NIFTY50-INDEX",
+        bar=b2,
+        bar_index=1,
+        session_open=b1.open,
+        session_bars=(b1, b2),
+        completed_sessions=(("2026-05-10", prev_day),),
+        atr=Decimal("20"),
+    )
+    lmap = ext.extract(ctx_ready)
+    assert len(lmap.levels) == 7  # S1, S2, R1, R2, PDH, PDL, PDC
+    emitter = OverlaySceneEmitter("elephant_club_1m", "NSE:NIFTY50-INDEX", "1m")
+    ext.populate_scene(emitter, lmap, 1, 2, equilibrium=b1.close)
+    scene = emitter.emit()
+    level_labels = {lvl.label for lvl in scene.levels}
+    assert {"PDH", "PDL", "PDC", "3R", "5R", "-3R", "-5R"}.issubset(level_labels)

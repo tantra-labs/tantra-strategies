@@ -186,6 +186,7 @@ class OptionsSnapshot:
     expiry: str | None = None
     underlying_spot: Decimal | None = None
     legs: tuple[OptionLeg, ...] = ()
+    as_of: datetime | None = None
 
     def __post_init__(self) -> None:
         if self.underlying_spot is not None and not isinstance(self.underlying_spot, Decimal):

@@ -38,6 +38,7 @@ from typing import Any
 from tantra_strategies.sdk import (
     AssetClass,
     Bar,
+    ElephantClub1mExtractor,
     ElephantFootprintExtractor,
     ElephantZonesExtractor,
     EntryTriggerMode,
@@ -241,6 +242,7 @@ class ElephantEdgeStrategy(Strategy):
     percentile_shield_atr = Parameter(default="0.50", min="0.10", max="1.50", step="0.05")
     zone_round_step = Parameter(default="50", min="1", max="5000", step="1")
     use_footprint_zones = Parameter(default=True)
+    club_1m_mode = Parameter(default="")
     use_trend_filter = Parameter(default=True)
     rolling_sessions = Parameter(default=20, min=2, max=252, step=1)
     symmetric_percentiles = Parameter(default=False)
@@ -292,16 +294,25 @@ class ElephantEdgeStrategy(Strategy):
         self.trail_log: list[StopUpdate] = []
         self.hedge_log: list[HedgeRecommendationSpec] = []
 
+        club_mode = str(self.club_1m_mode).strip()
         self.zone_extractor: ZoneExtractor = (
             custom_zone_extractor
             if isinstance(custom_zone_extractor, ZoneExtractor)
-            else ElephantZonesExtractor(
-                support_percentiles=tuple(self.elephant_support_percentiles),
-                resistance_percentiles=tuple(self.elephant_resistance_percentiles),
-                round_step=str(self.zone_round_step),
-                use_pdh_pdl=bool(self.use_pdh_pdl),
-                rolling_sessions=int(self.rolling_sessions),
-                symmetric_percentiles=bool(self.symmetric_percentiles),
+            else (
+                ElephantClub1mExtractor(
+                    mode=club_mode,
+                    rolling_sessions=int(self.rolling_sessions),
+                    show_prev_day_levels=bool(self.use_pdh_pdl),
+                )
+                if club_mode
+                else ElephantZonesExtractor(
+                    support_percentiles=tuple(self.elephant_support_percentiles),
+                    resistance_percentiles=tuple(self.elephant_resistance_percentiles),
+                    round_step=str(self.zone_round_step),
+                    use_pdh_pdl=bool(self.use_pdh_pdl),
+                    rolling_sessions=int(self.rolling_sessions),
+                    symmetric_percentiles=bool(self.symmetric_percentiles),
+                )
             )
         )
         self.footprint_extractor = ElephantFootprintExtractor()

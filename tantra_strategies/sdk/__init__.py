@@ -59,6 +59,7 @@ from tantra_strategies.sdk.portfolio import (
 )
 from tantra_strategies.sdk.primitives import (
     AssetClass,
+    ElephantClub1mExtractor,
     ElephantFootprintExtractor,
     ElephantZonesExtractor,
     EntryTriggerMode,
@@ -143,6 +144,7 @@ __all__ = [
     "ChandelierExitValue",
     "ChartPointSpec",
     "ClassificationUnavailable",
+    "ElephantClub1mExtractor",
     "ElephantFootprintExtractor",
     "ElephantZonesExtractor",
     "EntryTriggerMode",

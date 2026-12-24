@@ -6,7 +6,7 @@ import dataclasses
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any, Protocol, runtime_checkable
 
@@ -145,6 +145,7 @@ class SimulatedContext:
         self._baseline = PortfolioBaseline()
         self._level_map: LevelMap | None = None
         self._options: dict[tuple[str, str | None], OptionsSnapshot] = {}
+        self._options_history: dict[str, list[OptionsSnapshot]] = {}
         self._instrument_specs: dict[str, InstrumentSpec] = {}
         self._universes: dict[str, list[tuple[date | None, tuple[str, ...]]]] = {}
         self._classifications: dict[str, InstrumentClassification] = {}
@@ -186,6 +187,16 @@ class SimulatedContext:
     def seed_options(self, snapshot: OptionsSnapshot) -> None:
         """Seed an options snapshot, keyed by (instrument, expiry)."""
         self._options[(snapshot.instrument, snapshot.expiry)] = snapshot
+
+    def seed_options_history(self, snapshots: Sequence[OptionsSnapshot]) -> None:
+        """Seed chronological point-in-time option-chain snapshots for causal backtesting."""
+        for snap in snapshots:
+            if snap.as_of is None:
+                raise ValueError("historical OptionsSnapshot must carry a non-None as_of timestamp")
+            entries = self._options_history.setdefault(snap.instrument, [])
+            entries.append(snap)
+        for entries in self._options_history.values():
+            entries.sort(key=lambda s: s.as_of or datetime.min)
 
     def seed_instrument_spec(self, instrument: str, spec: InstrumentSpec) -> None:
         """Seed tick/lot specification used to quantize order prices."""
@@ -237,12 +248,24 @@ class SimulatedContext:
 
     def options_snapshot(self, instrument: str, expiry: str | None = None) -> OptionsSnapshot:
         snapshot = self._options.get((instrument, expiry))
-        if snapshot is None:
-            raise OptionsUnavailable(
-                f"no options snapshot for {instrument} expiry={expiry}; "
-                "tracked by tantra-data/docs/gaps/0016"
-            )
-        return snapshot
+        if snapshot is not None:
+            return snapshot
+        history = self._options_history.get(instrument)
+        current_bar = self._bars.get(instrument)
+        if history and current_bar is not None:
+            eligible = [
+                snap
+                for snap in history
+                if snap.as_of is not None
+                and snap.as_of <= current_bar.ts
+                and (expiry is None or snap.expiry == expiry)
+            ]
+            if eligible:
+                return eligible[-1]
+        raise OptionsUnavailable(
+            f"no options snapshot for {instrument} expiry={expiry}; "
+            "tracked by tantra-data/docs/gaps/0016"
+        )
 
     def universe(self, name: str, as_of: date | None = None) -> list[str]:
         entries = self._universes.get(name)

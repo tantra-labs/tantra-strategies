@@ -24,3 +24,18 @@ Decimal.
 A sweep is a bar whose wick pierces the outer edge of the s1 (or r1) band and closes back
 inside. Stops can sit beyond the band with an ATR buffer (see `prim.outer-buffer-stop`).
 Levels only use data up to the current bar: there is no lookahead.
+
+## v4 Footprint, 1m-Club & EE-Club-v2.0 Extensions
+
+In the upgraded v4 pipeline and web overlay, Elephant Zones support selectable zone models via a
+single parameterized setup rather than separate strategies:
+
+- **Footprint v4 (`ElephantFootprintExtractor`):** Base (1–3 consolidation bars) + explosive
+  displacement (`>= 1.35 * ATR`) + FVG Demand/Supply bands with mitigation tracking and first-touch
+  consumption.
+- **1m-Club Anchors (`ElephantClub1mExtractor`):** First `1m` session bar (`09:16` close) anchor in
+  `Pdhl1m`, `Percentile1m`, or `Ore1m` projection modes.
+- **EE-Club-v2.0 (`ee_club_v2`):** Causal trailing `N=120` per-minute percentile envelope
+  `[Ub, Ut]` / `[Lb, Lt]` paired with five selectable Blue Line variants (`A–E`), optional
+  first-candle in-zone directional bias, and optional prior-day (`as_of < session_date`) option-chain
+  OI wall snapping (gracefully falling back to pure price-action when no option chain exists).

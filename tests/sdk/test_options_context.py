@@ -64,6 +64,37 @@ def test_simulated_context_options_seeded_and_unavailable() -> None:
     assert "0016" in str(exc_info.value)
 
 
+def test_simulated_context_causal_options_history() -> None:
+    from datetime import UTC, datetime
+
+    context = SimulatedContext()
+    d0 = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    d1 = datetime(2026, 12, 2, 10, 0, tzinfo=UTC)
+    snap_d0 = OptionsSnapshot(
+        instrument="NSE:RELIANCE-EQ",
+        expiry="2026-12-31",
+        as_of=d0,
+        legs=(OptionLeg(strike=Decimal("1500"), option_type="CE", open_interest=Decimal("100")),),
+    )
+    snap_d1 = OptionsSnapshot(
+        instrument="NSE:RELIANCE-EQ",
+        expiry="2026-12-31",
+        as_of=d1,
+        legs=(OptionLeg(strike=Decimal("1520"), option_type="CE", open_interest=Decimal("200")),),
+    )
+    context.seed_options_history([snap_d1, snap_d0])
+
+    bars = make_bars(
+        ["1500", "1505"],
+        instrument="NSE:RELIANCE-EQ",
+        start=datetime(2026, 12, 1, 15, 0, tzinfo=UTC),
+    )
+    context.feed(bars[0])
+    assert context.options_snapshot("NSE:RELIANCE-EQ") is snap_d0
+    context.feed(bars[1])
+    assert context.options_snapshot("NSE:RELIANCE-EQ") is snap_d1
+
+
 def test_live_context_degrades_honestly() -> None:
     class FakeFeed:
         def current_price(self, instrument: str) -> Decimal:

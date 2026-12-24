@@ -460,6 +460,201 @@ class ElephantFootprintExtractor:
         ElephantZonesExtractor().populate_scene(emitter, level_map, x0, x1, equilibrium=equilibrium)
 
 
+class ElephantClub1mExtractor:
+    """1m-anchored Elephant-Club zone extractor (``ore_1m`` | ``percentile_1m`` | ``pdhl_1m``).
+
+    Mirrors ``ElephantClub1mExtractor`` in Rust (``tantra-market-compute``) and
+    ``computeElephantEdgeOverlay`` in TypeScript (``tantra-ui-web``): waits for
+    the first 1m bar of the session to close before emitting zones, optionally
+    uses ``anchor_bars_1m`` when running on higher intraday timeframes, and emits
+    ``PDH``/``PDL``/``PDC`` plus ``3R``/``5R`` target levels in ``populate_scene``.
+    """
+
+    _FIB_382 = Decimal("0.382")
+    _FIB_618 = Decimal("0.618")
+
+    def __init__(
+        self,
+        *,
+        mode: str = "ore_1m",
+        rolling_sessions: int = 20,
+        require_first_1m_close: bool = True,
+        show_prev_day_levels: bool | None = None,
+        show_targets: bool = True,
+        anchor_bars_1m: Sequence[Bar] = (),
+    ) -> None:
+        if mode not in ("ore_1m", "percentile_1m", "pdhl_1m"):
+            raise ValueError(
+                f"unsupported ElephantClub1mExtractor mode {mode!r}; "
+                "expected 'ore_1m', 'percentile_1m', or 'pdhl_1m'"
+            )
+        self.mode = mode
+        self.rolling_sessions = max(2, int(rolling_sessions))
+        self.require_first_1m_close = require_first_1m_close
+        self.show_prev_day_levels = (
+            mode == "pdhl_1m" if show_prev_day_levels is None else show_prev_day_levels
+        )
+        self.show_targets = show_targets
+        self._anchors_by_date: dict[object, tuple[Bar, int]] = {}
+        for bar in anchor_bars_1m:
+            d = to_ist(bar.ts).date()
+            if d not in self._anchors_by_date:
+                self._anchors_by_date[d] = (bar, 1)
+            else:
+                first_b, cnt = self._anchors_by_date[d]
+                self._anchors_by_date[d] = (first_b, cnt + 1)
+
+    def extract(self, ctx: ZoneExtractionContext) -> LevelMap:
+        sess_bars = ctx.session_bars or (ctx.bar,)
+        cur_date = to_ist(sess_bars[0].ts).date()
+        anchor_entry = self._anchors_by_date.get(cur_date)
+        is_native_1m = sess_bars[0].interval == "1m"
+
+        if self.require_first_1m_close:
+            if self._anchors_by_date and (anchor_entry is None or anchor_entry[1] < 2):
+                return LevelMap(instrument=ctx.instrument, levels=(), as_of=ctx.bar.ts)
+            if is_native_1m and len(sess_bars) < 2:
+                return LevelMap(instrument=ctx.instrument, levels=(), as_of=ctx.bar.ts)
+
+        first = anchor_entry[0] if anchor_entry is not None else sess_bars[0]
+        anchor_close = first.close
+        first_range = max(first.high - first.low, Decimal("0.01"))
+        atr = ctx.atr if ctx.atr is not None and ctx.atr > 0 else first_range
+        eff_range = max(first_range, atr)
+        half = (
+            max(self._FIB_382 * eff_range, Decimal("0.25") * atr)
+            if self.mode == "ore_1m"
+            else max(Decimal("0.35") * atr, Decimal("0.35") * first_range)
+        )
+
+        prev_bars = ctx.completed_sessions[-1][1] if ctx.completed_sessions else ()
+        if self.mode == "pdhl_1m" and prev_bars:
+            pdh = max(b.high for b in prev_bars)
+            pdl = min(b.low for b in prev_bars)
+            ref_range = max(Decimal("0.5") * (pdh - pdl) + Decimal("0.5") * first_range, atr)
+            s1 = max(_TWO_DP, anchor_close - self._FIB_382 * ref_range)
+            s2 = max(_TWO_DP, anchor_close - self._FIB_618 * ref_range)
+            r1 = anchor_close + self._FIB_382 * ref_range
+            r2 = anchor_close + self._FIB_618 * ref_range
+        elif self.mode == "percentile_1m" and len(ctx.completed_sessions) >= 2:
+            prior = ctx.completed_sessions[-self.rolling_sessions :]
+            downs: list[Decimal] = []
+            ups: list[Decimal] = []
+            for _key, bars in prior:
+                if not bars:
+                    continue
+                d_key = to_ist(bars[0].ts).date()
+                open_px = (
+                    self._anchors_by_date[d_key][0].open
+                    if d_key in self._anchors_by_date
+                    else bars[0].open
+                )
+                downs.append(max(Decimal(0), open_px - min(b.low for b in bars)))
+                ups.append(max(Decimal(0), max(b.high for b in bars) - open_px))
+            s1 = max(_TWO_DP, anchor_close - nearest_rank_percentile(downs, 25))
+            s2 = max(_TWO_DP, anchor_close - nearest_rank_percentile(downs, 35))
+            r1 = anchor_close + nearest_rank_percentile(ups, 63)
+            r2 = anchor_close + nearest_rank_percentile(ups, 74)
+        else:
+            s1 = max(_TWO_DP, anchor_close - _PHI1 * eff_range)
+            s2 = max(_TWO_DP, anchor_close - _PHI2 * eff_range)
+            r1 = anchor_close + _PHI1 * eff_range
+            r2 = anchor_close + _PHI2 * eff_range
+
+        levels: list[Level] = [
+            Level(
+                "ee:s1",
+                LevelKind.ELEPHANT_SUPPORT_1,
+                LevelSide.SUPPORT,
+                _q2(s1),
+                _q2(half),
+                3,
+                self.mode,
+            ),
+            Level(
+                "ee:s2",
+                LevelKind.ELEPHANT_SUPPORT_2,
+                LevelSide.SUPPORT,
+                _q2(s2),
+                _q2(half),
+                3,
+                self.mode,
+            ),
+            Level(
+                "ee:r1",
+                LevelKind.ELEPHANT_RESISTANCE_1,
+                LevelSide.RESISTANCE,
+                _q2(r1),
+                _q2(half),
+                3,
+                self.mode,
+            ),
+            Level(
+                "ee:r2",
+                LevelKind.ELEPHANT_RESISTANCE_2,
+                LevelSide.RESISTANCE,
+                _q2(r2),
+                _q2(half),
+                3,
+                self.mode,
+            ),
+        ]
+        if self.show_prev_day_levels and prev_bars:
+            pdh = max(b.high for b in prev_bars)
+            pdl = min(b.low for b in prev_bars)
+            pdc = prev_bars[-1].close
+            for lid, val in (("pdh", pdh), ("pdl", pdl), ("pdc", pdc)):
+                if val > 0:
+                    levels.append(
+                        Level(
+                            lid, LevelKind.PREVIOUS_DAY_OHLC, LevelSide.BOTH, _q2(val), _q2(half), 2
+                        )
+                    )
+        return LevelMap(instrument=ctx.instrument, levels=tuple(levels), as_of=ctx.bar.ts)
+
+    def populate_scene(
+        self,
+        emitter: OverlaySceneEmitter,
+        level_map: LevelMap,
+        x0: int,
+        x1: int,
+        equilibrium: Decimal | None = None,
+    ) -> None:
+        ElephantZonesExtractor().populate_scene(emitter, level_map, x0, x1, equilibrium=equilibrium)
+        if not self.show_targets:
+            return
+        r1 = next(
+            (lvl for lvl in level_map.levels if lvl.kind is LevelKind.ELEPHANT_RESISTANCE_1), None
+        )
+        s1 = next(
+            (lvl for lvl in level_map.levels if lvl.kind is LevelKind.ELEPHANT_SUPPORT_1), None
+        )
+        eq = (
+            equilibrium
+            if equilibrium is not None and equilibrium > 0
+            else (_q2((r1.price + s1.price) / Decimal(2)) if r1 and s1 else None)
+        )
+        if eq is None or r1 is None or s1 is None:
+            return
+        bull_r = abs((r1.price - r1.band_half_width) - eq)
+        bear_r = abs(eq - (s1.price + s1.band_half_width))
+        risk_unit = max(Decimal("0.5") * (bull_r + bear_r), Decimal("0.25"))
+        for key, lbl, px, color_idx in (
+            ("target_3r", "3R", _q2(eq + Decimal(3) * risk_unit), 0),
+            ("target_5r", "5R", _q2(eq + Decimal(5) * risk_unit), 0),
+            ("target_neg3r", "-3R", max(_TWO_DP, _q2(eq - Decimal(3) * risk_unit)), 1),
+            ("target_neg5r", "-5R", max(_TWO_DP, _q2(eq - Decimal(5) * risk_unit)), 1),
+        ):
+            emitter.upsert_level(
+                key=key,
+                price=px,
+                x0=x0,
+                x1=x1,
+                label=lbl,
+                style=LevelLineStyleSpec(dashed=True, color_index=color_idx, line_width=1),
+            )
+
+
 class Orb15ZoneExtractor:
     """15-minute Opening Range Breakout zone extractor plugging into :class:`ZoneExtractor`."""
 
