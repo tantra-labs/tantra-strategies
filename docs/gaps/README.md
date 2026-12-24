@@ -15,6 +15,7 @@ the remaining future work is enumerated below.
 
 | # | Title | Plan |
 |---|---|---|
+| [0022](0022-composable-mammoth-footprint-and-trade-plan-wiring.md) | Protocol-driven strategy composition (`ZoneExtractor` + `SignalDetector` + `TradePlan`) & `Mammoth-Footprint` | root [0027](../../../docs/plans/0027-backlog-burn-down.md) step 42 |
 | [0009](0009-live-context-parity.md) | Narrowed (`c81cdba`): partial fills, order events, cancel/open_orders/resync and advisory bridges done; remaining resting stops, real gateway (runtime 0055), host fills, bridge simulator | [0006](../plans/README.md#implemented-plans) |
 
 ## Closed Gaps
